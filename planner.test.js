@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { seed, compare, split, roads } from "./planner.js";
 import { map } from "./public/map.js";
+import { tr, placeName, places } from "./public/i18n.js";
 test("morning and disruptions", () => {
   const s = seed(),
     best = () => compare(s)[0];
@@ -147,12 +148,24 @@ test("deterministic property invariants for split and routing", () => {
     }
   }
 });
-test("map SVG matches planner routes, closures, empty load & escapes labels", () => {
+test("map SVG matches planner routes, closures, empty load, Hindi UP labels & escapes", () => {
   const s = seed();
   const plan = compare(s)[0];
-  const svg = map({ ...s, roads }, plan);
+  const svg = map({ ...s, roads }, plan, "en");
   for (const edge of Object.keys(roads)) {
-    assert.ok(svg.includes(edge + " · " + roads[edge] + " min"));
+    assert.ok(svg.includes(edge + " · "));
+    assert.ok(svg.includes(" · " + roads[edge] + " min"));
+  }
+  assert.ok(svg.includes("Dubagga Mandi"));
+  assert.ok(svg.includes("Mohanlalganj"));
+  const hiSvg = map({ ...s, roads }, plan, "hi");
+  assert.ok(hiSvg.includes("दुबग्गा मंडी"));
+  assert.ok(hiSvg.includes("आशा"));
+  assert.equal(placeName("B", "hi"), "उन्नाव मंडी");
+  assert.equal(tr("hi", "15 min late"), "15 मिनट देरी");
+  for (const k of ["D", "P1", "P2", "P3", "X", "Y", "A", "B", "C"]) {
+    assert.ok(places[k].lat > 26 && places[k].lat < 28);
+    assert.ok(places[k].lng > 80 && places[k].lng < 82);
   }
   s.closed = ["XC"];
   const closedSvg = map({ ...s, roads }, compare(s).find((o) => o.id === "C"));

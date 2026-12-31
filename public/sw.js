@@ -1,5 +1,5 @@
-const CACHE = "shell-v2";
-const files = ["/", "/index.html", "/style.css", "/app.js", "/map.js"];
+const CACHE = "shell-v3";
+const files = ["/", "/index.html", "/style.css", "/app.js", "/map.js", "/i18n.js"];
 self.addEventListener("install", (e) => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(files)));

@@ -1,3 +1,4 @@
+import { placeName, personName, roadLabel } from "./i18n.js";
 const points = {
   D: [72, 245],
   P1: [177, 202],
@@ -74,9 +75,9 @@ const esc = (x) =>
     .replaceAll("'", "&#39;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
-export function map(s, plan) {
+export function map(s, plan, lang = "en") {
   let svg =
-    '<svg viewBox="0 0 740 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Simulated road network"><defs><pattern id="rows" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M1 0V5" stroke="#99b878" opacity=".22"/></pattern></defs><g transform="rotate(-16 360 160)">' +
+    '<svg viewBox="0 0 740 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Uttar Pradesh simulated road network"><defs><pattern id="rows" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M1 0V5" stroke="#99b878" opacity=".22"/></pattern></defs><g transform="rotate(-16 360 160)">' +
     fields +
     "</g>";
   svg +=
@@ -90,6 +91,8 @@ export function map(s, plan) {
     svg +=
       "<g><title>" +
       esc(edge) +
+      " · " +
+      esc(roadLabel(edge, lang)) +
       " · " +
       esc(s.roads[edge]) +
       ' min</title><path d="' +
@@ -108,21 +111,22 @@ export function map(s, plan) {
     const farm = k.startsWith("P"),
       market = "ABC".includes(k),
       active = k === plan.id && !plan.reason;
-    const name = farm
+    const place = placeName(k, lang);
+    const farmers = farm
       ? s.lots
           .filter((l) => l.node === k)
-          .map((l) => l.name)
-          .join(", ") || k
-      : market
-        ? "Mandi " + k
-        : { D: "Depot", X: "Junction", Y: "Detour" }[k];
-    const w = name.length * 7.6 + 18;
+          .map((l) => personName(l.name, lang))
+          .join(", ")
+      : "";
+    const name = farm ? (farmers ? `${farmers} · ${place}` : place) : place;
+    const w = Math.max(54, name.length * 6.8 + 18);
+    const boxX = Math.max(-x + 6, Math.min(734 - x - w, -w / 2));
     svg +=
       '<g transform="translate(' +
       x +
       " " +
       y +
-      ')" text-anchor="middle" font-weight="700" font-size="14"><circle r="' +
+      ')" text-anchor="middle" font-weight="700" font-size="13"><circle r="' +
       ("XY".includes(k) ? 6 : 16) +
       '" fill="' +
       (market
@@ -143,12 +147,14 @@ export function map(s, plan) {
           ? -34
           : 33) +
       ')"><rect x="' +
-      -w / 2 +
+      boxX +
       '" y="-13" width="' +
       w +
       '" height="25" rx="6" fill="' +
       (active ? "#ffe9b2" : "white") +
-      '"/><text y="5" fill="#233831">' +
+      '"/><text x="' +
+      (boxX + w / 2) +
+      '" y="5" fill="#233831">' +
       esc(name) +
       "</text></g></g>";
   }

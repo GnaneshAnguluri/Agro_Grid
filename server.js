@@ -69,6 +69,7 @@ export function createApp(file = "demo.sqlite") {
             "/style.css",
             "/sw.js",
             "/map.js",
+            "/i18n.js",
             "/receipt.schema.json",
           ].includes(target)
         )

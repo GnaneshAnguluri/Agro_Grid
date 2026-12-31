@@ -1,15 +1,33 @@
 import { map } from "./map.js";
+import {
+  places,
+  tr,
+  trStage,
+  placeName,
+  personName,
+  roadLabel,
+} from "./i18n.js";
 let s,
   role = "Coordinator",
   page = "Trip planner",
   focusId = "",
   timer,
-  zoom = 1;
+  zoom = 1,
+  lang = localStorage.getItem("lang") === "hi" ? "hi" : "en",
+  mapMode = navigator.onLine ? "osm" : "svg",
+  osmFailed = false,
+  osmMap = null,
+  leafletPromise = null;
+document.documentElement.lang = lang;
 const app = document.querySelector("#app"),
   dialog = document.querySelector("dialog");
 const roles = ["Coordinator", "Asha", "Imran", "Meera", "Driver", "Market"];
 const admin = () => role === "Coordinator",
   editable = () => ["Draft", "Awaiting approval", "Ready"].includes(s.stage);
+const t = (text) => tr(lang, text);
+const pName = (id) => placeName(id, lang);
+const fName = (name) => personName(name, lang);
+const rLabel = (edge) => roadLabel(edge, lang);
 const money = (n) =>
   "₹" + (n / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const clock = (n) =>
@@ -80,50 +98,191 @@ const btn = (action, label = action, style = "", disabled = false) =>
   `<button type="button" data-action="${action}" class="${style}" ${disabled ? "disabled" : ""}>${label}</button>`;
 const field = (name, title, v, type = "number", step = 1, min = 0) =>
   `<label>${title}<input name="${name}" value="${esc(type === "time" ? clock(v) : v)}" type="${type}" ${type === "number" ? 'min="' + min + '" step="' + step + '"' : ""} required></label>`;
-const select = (name, title, v, list) =>
-  `<label>${title}<select name="${name}">${list.map((x) => `<option ${v === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>`;
+const select = (name, title, v, list, labels = {}) =>
+  `<label>${title}<select name="${name}">${list.map((x) => `<option value="${esc(x)}" ${v === x ? "selected" : ""}>${esc(labels[x] || x)}</option>`).join("")}</select></label>`;
 const check = (name, label, on) =>
   `<label class="tick"><input type="checkbox" name="${name}" ${on ? "checked" : ""}> ${label}</label>`;
-const form = (type, content, label = "Save changes") =>
+const form = (type, content, label = t("Save changes")) =>
   `<form data-type="${type}">${content}<button class="primary">${label}</button></form>`;
 const panel = (title, body, extra = "") =>
   `<section><div class="head"><h2>${title}</h2>${extra}</div>${body}</section>`;
-const note = (t) => `<div class="note">${t}</div>`;
+const note = (tHtml) => `<div class="note">${tHtml}</div>`;
 function modal(title, content) {
   document.body.append(document.querySelector("#toast"));
   dialog.innerHTML = `<div class="head"><h2>${title}</h2>${btn("Close", "×", "plain")}</div><article>${content}</article>`;
   dialog.showModal();
 }
 function toast(msg) {
-  const t = document.querySelector("#toast");
-  (dialog.open ? dialog : document.body).append(t);
-  t.textContent = msg;
+  const el = document.querySelector("#toast");
+  (dialog.open ? dialog : document.body).append(el);
+  el.textContent = msg;
   clearTimeout(timer);
-  timer = setTimeout(() => (t.textContent = ""), 4500);
+  timer = setTimeout(() => (el.textContent = ""), 4500);
 }
 dialog.addEventListener("close", () =>
   document.body.append(document.querySelector("#toast")),
 );
+function ensureLeaflet() {
+  if (window.L) return Promise.resolve(true);
+  if (osmFailed || !navigator.onLine) return Promise.resolve(false);
+  if (leafletPromise) return leafletPromise;
+  leafletPromise = new Promise((resolve) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    document.head.append(css);
+    const sc = document.createElement("script");
+    sc.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    const fail = () => {
+      osmFailed = true;
+      leafletPromise = null;
+      resolve(false);
+    };
+    const timerId = setTimeout(fail, 5000);
+    sc.onload = () => {
+      clearTimeout(timerId);
+      resolve(!!window.L);
+    };
+    sc.onerror = () => {
+      clearTimeout(timerId);
+      fail();
+    };
+    document.head.append(sc);
+  });
+  return leafletPromise;
+}
+function mountOsmMap(state, plan) {
+  const el = document.querySelector("#osm-map");
+  if (!el) return;
+  if (!window.L) {
+    ensureLeaflet().then((ok) => {
+      if (ok && mapMode === "osm") render();
+      else {
+        osmFailed = true;
+        mapMode = "svg";
+        render();
+      }
+    });
+    return;
+  }
+  const L = window.L;
+  osmMap = L.map(el, { zoomControl: false, attributionControl: true });
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 18,
+    attribution: "© OpenStreetMap",
+  }).addTo(osmMap);
+  const coords = [];
+  for (const [edge, mins] of Object.entries(state.roads)) {
+    const [u, v] = edge.match(/[A-Z]\d?/g);
+    const p1 = places[u],
+      p2 = places[v];
+    if (!p1 || !p2) continue;
+    const closed = state.closed.includes(edge);
+    const on = !!(plan.stops?.length && plan.path?.includes(edge));
+    L.polyline(
+      [
+        [p1.lat, p1.lng],
+        [p2.lat, p2.lng],
+      ],
+      {
+        color: closed ? "#cd4437" : on ? "#08794f" : "#64756e",
+        weight: on ? 6 : 3,
+        opacity: on || closed ? 0.92 : 0.65,
+        dashArray: on && !closed ? null : "7 6",
+      },
+    )
+      .bindTooltip(`${rLabel(edge)} · ${mins} ${lang === "hi" ? "मिनट" : "min"}`)
+      .addTo(osmMap);
+  }
+  const tooltipDir = {
+    D: ["bottom", [0, 6]],
+    P1: ["left", [-8, 0]],
+    P2: ["right", [8, 0]],
+    P3: ["top", [0, -8]],
+    A: ["right", [8, 0]],
+    B: ["right", [8, 0]],
+    C: ["left", [-8, 0]],
+    X: ["top", [0, -6]],
+    Y: ["top", [0, -6]],
+  };
+  for (const [k, info] of Object.entries(places)) {
+    coords.push([info.lat, info.lng]);
+    const farm = k.startsWith("P"),
+      market = "ABC".includes(k),
+      active = k === plan.id && !plan.reason;
+    const farmers = farm
+      ? state.lots
+          .filter((l) => l.node === k)
+          .map((l) => fName(l.name))
+          .join(", ")
+      : "";
+    const label = farm
+      ? farmers
+        ? `${farmers} · ${pName(k)}`
+        : pName(k)
+      : pName(k);
+    const marker = L.circleMarker([info.lat, info.lng], {
+      radius: "XY".includes(k) ? 6 : 9,
+      color: "#ffffff",
+      weight: 2.5,
+      fillColor: market
+        ? active
+          ? "#f7ad32"
+          : "#465960"
+        : farm
+          ? "#08794f"
+          : "#203b34",
+      fillOpacity: 1,
+    }).addTo(osmMap);
+    const [dir, offset] = tooltipDir[k] || ["bottom", [0, 6]];
+    marker.bindTooltip(esc(label), {
+      permanent: !"XY".includes(k),
+      direction: dir,
+      offset,
+    });
+    if (market) {
+      marker.on("click", () => {
+        focusId = k;
+        render();
+      });
+    }
+  }
+  if (coords.length) osmMap.fitBounds(coords, { padding: [28, 28] });
+}
 let busy = false,
   syncSeq = 0,
   getAbort;
 function offline() {
+  if (osmMap) {
+    osmMap.remove();
+    osmMap = null;
+  }
   const cached = readStorage("lot:" + role);
   const draft = readStorage(role);
   app.innerHTML =
     '<main class="narrow">' +
     panel(
-      "Offline · Simulation",
-      "<article>Choose a previously opened farmer profile to save a harvest draft. Reconnect for current terms." +
-        (draft ? note("Draft saved on device") : "") +
+      t("Offline · Simulation"),
+      "<article>" +
+        t(
+          "Choose a previously opened farmer profile to save a harvest draft. Reconnect for current terms.",
+        ) +
+        (draft ? note(t("Draft saved on device")) : "") +
         "<p>" +
         roles
           .slice(1, 4)
-          .map((n) => btn("role:" + n))
+          .map((n) => btn("role:" + n, esc(fName(n))))
           .join(" ") +
         "</p>" +
-        (cached ? btn("Lot", "Edit " + esc(role) + " harvest") : "") +
-        btn("Refresh", "Retry") +
+        (cached
+          ? btn(
+              "Lot",
+              lang === "hi"
+                ? esc(fName(role)) + " की उपज संपादित करें"
+                : "Edit " + esc(role) + " harvest",
+            )
+          : "") +
+        btn("Refresh", t("Retry")) +
         "</article>",
     ) +
     "</main>";
@@ -133,8 +292,8 @@ async function sync(action, background = false) {
   const actor = role;
   if (action && busy) return;
   if (action && s?.offline)
-    return toast("Reconnect to submit. Use Save draft on device.");
-  if (action && !s) return toast("Loading trip state…");
+    return toast(t("Reconnect to submit. Use Save draft on device."));
+  if (action && !s) return toast(t("Loading trip state…"));
   if (!action) {
     getAbort?.abort();
     getAbort = new AbortController();
@@ -159,7 +318,7 @@ async function sync(action, background = false) {
       data = await r.json();
     } catch {}
     if (!r.ok) {
-      toast(data?.error || "Request failed");
+      toast(t(data?.error || "Request failed"));
       if (r.status === 409) {
         dialog.close();
         if (action) busy = false;
@@ -198,7 +357,7 @@ async function sync(action, background = false) {
     }
     if (action) {
       dialog.close();
-      toast(action.type + " · Saved");
+      toast(t(action.type) + " · " + t("Saved"));
       if (action.type === "Harvest") localStorage.removeItem(actor);
     }
     s = data;
@@ -214,7 +373,7 @@ async function sync(action, background = false) {
       dialog.close();
       render();
     }
-    toast("Offline · reconnect to refresh or confirm changes");
+    toast(t("Offline · reconnect to refresh or confirm changes"));
     console.error(e);
   } finally {
     if (action) busy = false;
@@ -228,40 +387,81 @@ function dashboard() {
   const stat = (ico, label, val, sub) =>
     `<div class="stat"><i>${icon(ico)}</i><div>${label}<strong>${val}</strong><small>${sub}</small></div></div>`;
   const load = Math.round((p.kg / s.capacity) * 100);
+  const kgUnit = lang === "hi" ? "किग्रा" : "kg";
   const rows = s.lots
     .map((l) => {
       const a = p.shares[l.name];
       const soloNet = 2 * Math.round(l.kg * 1000) - Math.round(l.solo * 100);
-      return `<tr><td><b class="avatar">${esc(l.name[0])}</b> ${esc(l.name)}</td><td>${esc(l.node)} · ${esc(l.landmark)}</td><td>${l.kg} kg</td><td>${money(soloNet)}</td><td>${a && ok ? money(a.fee) : "—"}</td><td><b>${a && ok ? money(a.net) : "—"}</b> ${a && ok && a.net < a.solo ? "⚠ Below solo" : ""}</td><td>${a ? esc(s.decisions[l.name] || "Pending") : "Excluded"}</td><td>${btn("role:" + esc(l.name), "Review →", "plain")}</td></tr>`;
+      return `<tr><td><b class="avatar">${esc(fName(l.name)[0])}</b> ${esc(fName(l.name))}</td><td>${esc(pName(l.node))} · ${esc(t(l.landmark))}</td><td>${l.kg} ${kgUnit}</td><td>${money(soloNet)}</td><td>${a && ok ? money(a.fee) : "—"}</td><td><b>${a && ok ? money(a.net) : "—"}</b> ${a && ok && a.net < a.solo ? t("⚠ Below solo") : ""}</td><td>${a ? esc(t(s.decisions[l.name] || "Pending")) : t("Excluded")}</td><td>${btn("role:" + esc(l.name), t("Review →"), "plain")}</td></tr>`;
     })
     .join("");
   const freeTruckKg =
     (Math.round(s.capacity * 1000) - Math.round(p.kg * 1000)) / 1000;
-  const route = `<div class="canvas"><div class="drawing" style="width:${zoom * 100}%">${map(s, plan)}</div><aside>${btn("Plus", "+")}${btn("Minus", "−")}</aside></div><div class="legend"><span>● Pickup</span><span>◆ Mandi</span><span>━ Route to ${esc(plan.id)}</span><span>┄ Other road</span></div><div class="line">${plan.stops?.length ? ["Depot " + clock(s.depart), ...plan.stops.map((l) => esc(l.name) + " " + clock(l.time)), "Mandi " + esc(plan.id) + " " + clock(plan.eta)].join(" → ") : "No route available"}</div>`;
-  return `${s.issue ? note(esc(s.issue) + " · Restore original road conditions and recheck weights before resuming.") : ""}${s.change ? note(esc(s.change) + " · Version " + s.version) : ""}${s.reports.length ? note("Review pending road reports in Road status.") : ""}
- <div class="stats">${stat("box", "Total harvest", p.kg.toLocaleString("en-IN") + " kg", Object.keys(p.shares).length + " farmers · Tomatoes")}
- ${stat("truck", "Truck utilization", load + "%", freeTruckKg + " kg free of " + s.capacity.toLocaleString("en-IN"))}
- ${stat("wallet", "Net · Mandi " + (ok ? p.id : "—"), ok ? money(p.net) : "—", ok ? "After " + money(p.freight * 100) + " freight" : p.reason)}
- ${stat("trend", "Gain vs solo", ok ? (p.net >= solo ? "+" : "") + money(p.net - solo) : "—", money(solo) + " solo baseline")}</div>
- <div class="grid">${panel(icon("map") + "Route overview", route, btn("Roads", icon("road") + "Road status" + (s.closed.length ? " · " + s.closed.length + " closed" : "")))}
+  const useOsm = mapMode === "osm" && !osmFailed && navigator.onLine;
+  const mapView = useOsm
+    ? `<div class="canvas"><div id="osm-map" class="osm-map"></div><aside>${btn("Plus", "+")}${btn("Minus", "−")}</aside></div>`
+    : `<div class="canvas"><div class="drawing" style="width:${zoom * 100}%">${map(s, plan, lang)}</div><aside>${btn("Plus", "+")}${btn("Minus", "−")}</aside></div>`;
+  const route = `${mapView}<div class="legend"><span>● ${t("Legend pickup")}</span><span>◆ ${t("Mandi")}</span><span>━ ${t("Route to")} ${esc(pName(plan.id))}</span><span>┄ ${t("Other road")}</span></div><div class="line">${plan.stops?.length ? [pName("D") + " " + clock(s.depart), ...plan.stops.map((l) => esc(fName(l.name)) + " (" + esc(pName(l.node)) + ") " + clock(l.time)), esc(pName(plan.id)) + " " + clock(plan.eta)].join(" → ") : t("No route available")}</div>`;
+  const farmerCount = Object.keys(p.shares).length;
+  const harvestSub =
+    lang === "hi"
+      ? `${farmerCount} किसान · टमाटर`
+      : `${farmerCount} farmers · Tomatoes`;
+  const truckSub =
+    lang === "hi"
+      ? `${s.capacity.toLocaleString("en-IN")} में से ${freeTruckKg} किग्रा खाली`
+      : `${freeTruckKg} kg free of ${s.capacity.toLocaleString("en-IN")}`;
+  const netLabel =
+    lang === "hi"
+      ? `शुद्ध आय · ${ok ? pName(p.id) : "—"}`
+      : `Net · ${ok ? pName(p.id) : "—"}`;
+  const netSub = ok
+    ? lang === "hi"
+      ? `${money(p.freight * 100)} भाड़े के बाद`
+      : `After ${money(p.freight * 100)} freight`
+    : t(p.reason);
+  const soloSub =
+    lang === "hi"
+      ? `${money(solo)} अकेले का आधार`
+      : `${money(solo)} solo baseline`;
+  const roadBtn = btn(
+    "Roads",
+    icon("road") +
+      t("Road status") +
+      (s.closed.length
+        ? " · " + s.closed.length + (lang === "hi" ? " बंद" : " closed")
+        : ""),
+  );
+  const modeBtn = btn(
+    "MapMode",
+    useOsm ? t("Schematic") : t("Live map"),
+    "plain",
+  );
+  return `${s.issue ? note(esc(t(s.issue)) + (lang === "hi" ? " · जारी रखने से पहले मूल सड़क स्थिति बहाल करें और वजन पुनः जांचें।" : " · Restore original road conditions and recheck weights before resuming.")) : ""}${s.change ? note(esc(t(s.change)) + " · v" + s.version) : ""}${s.reports.length ? note(t("Review pending road reports in Road status.")) : ""}
+ <div class="stats">${stat("box", t("Total harvest"), p.kg.toLocaleString("en-IN") + " " + kgUnit, harvestSub)}
+ ${stat("truck", t("Truck utilization"), load + "%", truckSub)}
+ ${stat("wallet", netLabel, ok ? money(p.net) : "—", netSub)}
+ ${stat("trend", t("Gain vs solo"), ok ? (p.net >= solo ? "+" : "") + money(p.net - solo) : "—", soloSub)}</div>
+ <div class="grid">${panel(icon("map") + t("Route overview"), route, `<div class="map-actions">${modeBtn}${roadBtn}</div>`)}
  ${panel(
-   icon("shop") + "Market comparison",
-   `<div class="cards">${!ok ? "<b>No feasible trip</b>" : ""}${s.plans.map((o) => `<button class="offer ${plan.id === o.id ? "chosen" : ""}" data-action="market:${o.id}"><span><b>Mandi ${o.id}</b> ${o.id === p.id && ok ? "<em>Best net</em>" : ""}<strong>${o.reason ? "Excluded" : money(o.net)}</strong></span><span>₹${o.price}/kg · ${money(o.freight * 100)} freight <b>${o.reason || clock(o.eta) + " ETA"}</b></span></button>`).join("")}
- ${btn("Details", "View comparison details →", "plain")}
- ${s.stage === "Draft" ? btn("Propose", "Send Mandi " + p.id + " for approval " + icon("arrow"), "primary", !ok) : s.stage === "Ready" ? btn("Dispatch", "Dispatch truck", "primary", !!s.reports.length) : s.stage === "Delivered" ? btn("Sale", "Record sale", "primary") : s.stage === "Paused" ? btn("Resume", "Resume original trip", "primary") : s.stage === "Closed" ? note("Receipt " + esc(s.sale.slip)) : btn("role:Driver", s.stage === "Dispatched" ? "Open driver view" : s.confirmed ? "Driver confirmed · Awaiting farmers" : "Open driver confirmation", "primary")}</div>`,
-   "<small>By net proceeds</small>",
+   icon("shop") + t("Market comparison"),
+   `<div class="cards">${!ok ? `<b>${t("No feasible trip")}</b>` : ""}${s.plans.map((o) => `<button class="offer ${plan.id === o.id ? "chosen" : ""}" data-action="market:${o.id}"><span><b>${esc(pName(o.id))}</b> ${o.id === p.id && ok ? `<em>${t("Best net")}</em>` : ""}<strong>${o.reason ? t("Excluded") : money(o.net)}</strong></span><span>₹${o.price}/${kgUnit} · ${money(o.freight * 100)} ${lang === "hi" ? "भाड़ा" : "freight"} <b>${o.reason ? esc(t(o.reason)) : clock(o.eta) + " ETA"}</b></span></button>`).join("")}
+ ${btn("Details", t("View comparison details →"), "plain")}
+ ${s.stage === "Draft" ? btn("Propose", (lang === "hi" ? `${pName(p.id)} प्रस्ताव स्वीकृति के लिए भेजें ` : `Send ${pName(p.id)} for approval `) + icon("arrow"), "primary", !ok) : s.stage === "Ready" ? btn("Dispatch", t("Dispatch truck"), "primary", !!s.reports.length) : s.stage === "Delivered" ? btn("Sale", t("Record sale"), "primary") : s.stage === "Paused" ? btn("Resume", t("Resume original trip"), "primary") : s.stage === "Closed" ? note((lang === "hi" ? "रसीद " : "Receipt ") + esc(s.sale.slip)) : btn("role:Driver", s.stage === "Dispatched" ? t("Open driver view") : s.confirmed ? t("Driver confirmed · Awaiting farmers") : t("Open driver confirmation"), "primary")}</div>`,
+   `<small>${t("By net proceeds")}</small>`,
  )}</div>
- ${panel(icon("people") + "Farmer breakdown", `<div class="scroll"><table><thead><tr>${["Farmer", "Pickup", "Harvest", "Solo net", "Freight share", "Estimated net", "Approval", ""].map((t) => "<th>" + t + "</th>").join("")}</tr></thead><tbody>${rows}</tbody></table></div>`, btn("Settings", "Manage lots", "plain", !editable()))}`;
+ ${panel(icon("people") + t("Farmer breakdown"), `<div class="scroll"><table><thead><tr>${["Farmer", "Pickup", "Harvest", "Solo net", "Freight share", "Estimated net", "Approval", ""].map((h) => "<th>" + (h ? t(h) : "") + "</th>").join("")}</tr></thead><tbody>${rows}</tbody></table></div>`, btn("Settings", t("Manage lots"), "plain", !editable()))}`;
 }
 function markets() {
+  const kgUnit = lang === "hi" ? "किग्रा" : "kg";
   return s.offers
     .map((o) =>
       panel(
-        "Mandi " + o.id,
-        `<article>Tomatoes · Grade ${o.grade} · ₹${o.price}/kg · ${o.capacity} kg available<p>${clock(o.open)} – ${clock(o.cut)} IST · Buyer simulation · ${!o.verified ? "Unconfirmed" : s.depart > o.cut ? "Expired" : "Confirmed 06:45"}</p></article>`,
+        `${pName(o.id)} (${o.id})`,
+        `<article>${lang === "hi" ? `टमाटर · ग्रेड ${o.grade} · ₹${o.price}/${kgUnit} · ${o.capacity} ${kgUnit} उपलब्ध` : `Tomatoes · Grade ${o.grade} · ₹${o.price}/kg · ${o.capacity} kg available`}<p>${clock(o.open)} – ${clock(o.cut)} IST · ${t("Buyer simulation")} · ${!o.verified ? t("Unconfirmed") : s.depart > o.cut ? t("Expired") : t("Confirmed 06:45")}</p></article>`,
         admin()
-          ? btn("role:Market", "Market operator")
-          : btn("Edit:" + o.id, "Edit offer", "", !editable()),
+          ? btn("role:Market", t("Market operator"))
+          : btn("Edit:" + o.id, t("Edit offer"), "", !editable()),
       ),
     )
     .join("");
@@ -272,54 +472,86 @@ function farmer() {
     r = s.receipt,
     diff = p.net - s.previous;
   const draft = readStorage(role);
+  const kgUnit = lang === "hi" ? "किग्रा" : "kg";
   return panel(
-    esc(role) + " · " + l.kg + " kg tomatoes",
-    `<article>${esc(l.node)} · ${esc(l.landmark)} · Ready ${clock(l.ready)} · Grade ${esc(l.grade)}
- ${draft ? note("Draft saved on device") : ""}${s.change ? note(esc(s.change)) : ""}
+    esc(fName(role)) +
+      " · " +
+      l.kg +
+      " " +
+      (lang === "hi" ? "किग्रा टमाटर" : "kg tomatoes"),
+    `<article>${esc(pName(l.node))} · ${esc(t(l.landmark))} · ${lang === "hi" ? "तैयार" : "Ready"} ${clock(l.ready)} · ${t("Grade")} ${esc(l.grade)}
+ ${draft ? note(t("Draft saved on device")) : ""}${s.change ? note(esc(t(s.change))) : ""}
  ${
    !l.selected || p.reason
-     ? "No eligible trip for this lot"
-     : `<h2>Mandi ${esc(p.id)} · Estimated proceeds / अनुमानित राशि</h2><h1>${money(p.net)}</h1>${Number.isFinite(diff) && diff ? note(money(Math.abs(diff)) + (diff < 0 ? " less" : " more") + " than previous proposal") : ""}
- <p>${l.kg} kg × ₹${p.price} = ${money(p.net + p.fee)} gross</p><p>Your freight share by weight · ${money(p.fee)}</p><p>Solo estimate · ${money(p.solo)} ${p.net < p.solo ? "⚠ Shared trip pays less" : ""}</p>
- <p>Arrival ${clock(p.eta)} · Cutoff ${clock(p.cut)}</p>
- ${s.stage === "Awaiting approval" && !s.decision ? btn("Accept", "Accept / स्वीकार करें", "primary") + " " + btn("Decline", "Decline / मना करें") : esc(s.decision || "Waiting for proposal")}
- <h3>All offers</h3>${s.options.map((o) => "Mandi " + esc(o.id) + " · " + esc(o.reason || money(o.net))).join("<br>")}`
+     ? t("No eligible trip for this lot")
+     : `<h2>${esc(pName(p.id))} · ${lang === "hi" ? "अनुमानित राशि" : "Estimated proceeds"}</h2><h1>${money(p.net)}</h1>${Number.isFinite(diff) && diff ? note(money(Math.abs(diff)) + (lang === "hi" ? (diff < 0 ? " पिछले प्रस्ताव से कम" : " पिछले प्रस्ताव से अधिक") : (diff < 0 ? " less" : " more") + " than previous proposal")) : ""}
+ <p>${l.kg} ${kgUnit} × ₹${p.price} = ${money(p.net + p.fee)} ${lang === "hi" ? "कुल मूल्य" : "gross"}</p><p>${lang === "hi" ? "वजन के अनुसार भाड़ा हिस्सा" : "Your freight share by weight"} · ${money(p.fee)}</p><p>${lang === "hi" ? "अकेले बेचने का अनुमान" : "Solo estimate"} · ${money(p.solo)} ${p.net < p.solo ? t("⚠ Shared trip pays less") : ""}</p>
+ <p>${lang === "hi" ? "पहुँच" : "Arrival"} ${clock(p.eta)} · ${t("Cutoff")} ${clock(p.cut)}</p>
+ ${s.stage === "Awaiting approval" && !s.decision ? btn("Accept", lang === "hi" ? "स्वीकार करें" : "Accept / स्वीकार करें", "primary") + " " + btn("Decline", lang === "hi" ? "मना करें" : "Decline / मना करें") : esc(s.decision ? t(s.decision) : t("Waiting for proposal"))}
+ <h3>${t("All offers")}</h3>${s.options.map((o) => esc(pName(o.id)) + " · " + esc(o.reason ? t(o.reason) : money(o.net))).join("<br>")}`
  }
- ${r ? `<h3>Receipt · v${r.version}</h3>${r.actual != null ? "Actual " + money(r.actual) + " · " + r.accepted + " kg accepted · " + esc(r.slip) : "Estimate only · No sale slip"}<p>${esc(r.ref)}</p>${btn("Download", "Download JSON")} ${btn("Verify", "Verify receipt")}` : ""}</article>`,
-    btn("Lot", "Edit harvest", "", !editable()),
+ ${r ? `<h3>${lang === "hi" ? "रसीद" : "Receipt"} · v${r.version}</h3>${r.actual != null ? (lang === "hi" ? `वास्तविक ${money(r.actual)} · ${r.accepted} किग्रा स्वीकृत · ${esc(r.slip)}` : `Actual ${money(r.actual)} · ${r.accepted} kg accepted · ${esc(r.slip)}`) : t("Estimate only · No sale slip")}<p>${esc(r.ref)}</p>${btn("Download", t("Download JSON"))} ${btn("Verify", t("Verify receipt"))}` : ""}</article>`,
+    btn("Lot", t("Edit harvest"), "", !editable()),
   );
 }
 function driver() {
   const next = s.stops.find((l) => !s.picked[l.name]);
   const pending = getPendingRoads();
+  const kgUnit = lang === "hi" ? "किग्रा" : "kg";
   return panel(
-    "Driver · Truck 01",
-    `<article>${pending.map((edge) => note("Unsent road report " + esc(edge) + " · " + btn("Report:" + esc(edge), "Retry report"))).join("")}${s.issue ? note(esc(s.issue)) : ""}${s.reports.length ? note("Pending reports · " + esc(s.reports.join(", "))) : ""}
- ${s.stage === "Draft" ? "Awaiting assignment" : `<h3>Depot ${clock(s.depart)} → Mandi ${esc(s.id)} ${clock(s.eta)}</h3>${s.stops.map((l) => `<p>${s.picked[l.name] ? "✓" : clock(l.time)} · ${esc(l.name)} · ${esc(l.landmark)} · ${l.kg} kg</p>`).join("")}`}
- ${s.stage === "Awaiting approval" && !s.confirmed ? btn("Confirm", "Confirm availability", "primary") : s.stage === "Dispatched" && !s.reports.length ? (next ? form("Pickup", field("kg", esc(next.name) + " · Loaded kg", next.kg, "number", 0.001, 0.001), "Confirm pickup") : btn("Deliver", "Confirm delivery", "primary")) : s.confirmed ? "Driver confirmed" : ""}</article>`,
-    btn("Roads", "Report blockage"),
+    t("Driver · Truck 01"),
+    `<article>${pending.map((edge) => note((lang === "hi" ? "न भेजी गई सड़क रिपोर्ट " : "Unsent road report ") + esc(rLabel(edge)) + " · " + btn("Report:" + esc(edge), t("Retry report")))).join("")}${s.issue ? note(esc(t(s.issue))) : ""}${s.reports.length ? note((lang === "hi" ? "लंबित रिपोर्ट · " : "Pending reports · ") + esc(s.reports.map(rLabel).join(", "))) : ""}
+ ${s.stage === "Draft" ? t("Awaiting assignment") : `<h3>${esc(pName("D"))} ${clock(s.depart)} → ${esc(pName(s.id))} ${clock(s.eta)}</h3>${s.stops.map((l) => `<p>${s.picked[l.name] ? "✓" : clock(l.time)} · ${esc(fName(l.name))} · ${esc(pName(l.node))} (${esc(t(l.landmark))}) · ${l.kg} ${kgUnit}</p>`).join("")}`}
+ ${s.stage === "Awaiting approval" && !s.confirmed ? btn("Confirm", t("Confirm availability"), "primary") : s.stage === "Dispatched" && !s.reports.length ? (next ? form("Pickup", field("kg", esc(fName(next.name)) + (lang === "hi" ? " · लादा गया वजन (किग्रा)" : " · Loaded kg"), next.kg, "number", 0.001, 0.001), t("Confirm pickup")) : btn("Deliver", t("Confirm delivery"), "primary")) : s.confirmed ? t("Driver confirmed") : ""}</article>`,
+    btn("Roads", t("Report blockage")),
   );
 }
 function render() {
+  if (osmMap) {
+    osmMap.remove();
+    osmMap = null;
+  }
   const tabs = {
     "Trip planner": "map",
     Markets: "shop",
     "Cold storage": "snow",
     Activity: "activity",
   };
+  const roleLabel = (n) => {
+    if (n === "Coordinator") return t("Coordinator");
+    if (n === "Driver") return t("Driver");
+    if (n === "Market") return t("Market");
+    return `${fName(n)} · ${t("Farmer")}`;
+  };
+  const freeCold = (1500000 - Math.round((s.storage?.reserved ?? 0) * 1000)) / 1000;
+  const coldCopy =
+    lang === "hi"
+      ? `सिमुलेटेड शीत भंडारण · 1,500 किग्रा में से ${freeCold} किग्रा खाली। यह यात्रा मूल्य और प्रेषण से अलग है।`
+      : `Simulated holding space · ${freeCold} kg free of 1,500 kg. Separate from trip pricing and dispatch.`;
   app.innerHTML = `<header><div class="bar"><div class="logo"><i>${icon("leaf")}</i>AgroGrid</div><nav>${
     admin()
       ? Object.entries(tabs)
           .map(([n, i]) =>
-            btn("page:" + n, icon(i) + n, page === n ? "active" : ""),
+            btn("page:" + n, icon(i) + t(n), page === n ? "active" : ""),
           )
           .join("")
-      : btn("role:Coordinator", "← Coordinator")
-  }</nav><div class="user"><b class="avatar">${role[0]}</b><select aria-label="Demo role" id="role">${roles.map((n) => `<option value="${n}" ${n === role ? "selected" : ""}>${n}${roles.indexOf(n) % 6 > 0 && roles.indexOf(n) < 4 ? " · Farmer" : ""}</option>`).join("")}</select></div></div></header>
- <main class="${admin() ? "" : "narrow"}"><div class="title"><div><div class="meta"><em>● Simulation</em> Uttar Pradesh · 06:45 IST</div><h1>${admin() ? page : role === "Market" ? "Market offers" : role === "Driver" ? "My route" : "My harvest"} <small>${s.stage}${s.version ? " · v" + s.version : ""}</small></h1></div>
- ${admin() && page === "Trip planner" ? btn("Settings", icon("sliders") + "Trip settings", "", !editable()) : ""}</div>
- ${!admin() ? (role === "Market" ? markets() : role === "Driver" ? driver() : farmer()) : page === "Trip planner" ? dashboard() : page === "Markets" ? markets() : page === "Cold storage" ? panel(icon("snow") + "District cold store", `<article>Simulated holding space · ${(1500000 - Math.round(s.storage.reserved * 1000)) / 1000} kg free of 1,500 kg. Separate from trip pricing and dispatch.${form("Storage", field("kg", "Reserved kg", s.storage.reserved, "number", 0.001), "Update reservation")}</article>`) : panel("Trip history", `<article>${s.events.map((e) => `<p>v${e.v} · ${esc(e.user)} · ${esc(e.event)} · ${new Date(e.at).toLocaleTimeString()}</p>`).join("") || "No actions yet"}</article>`, btn("Reset", "Reset simulation"))}
- <footer>AgroGrid · Fictional data · Estimates only · ${navigator.onLine ? "Synced" : "Offline"} ${new Date().toLocaleTimeString()}</footer></main>`;
+      : btn("role:Coordinator", t("← Coordinator"))
+  }</nav><div class="user">${btn("Lang", lang === "hi" ? "English" : "हिन्दी", "lang-btn")}<b class="avatar">${esc(fName(role)[0])}</b><select aria-label="Demo role" id="role">${roles.map((n) => `<option value="${n}" ${n === role ? "selected" : ""}>${esc(roleLabel(n))}</option>`).join("")}</select></div></div></header>
+ <main class="${admin() ? "" : "narrow"}"><div class="title"><div><div class="meta"><em>● ${t("Simulation")}</em> ${t("Lucknow–Barabanki–Unnao")} · 06:45 IST</div><h1>${admin() ? t(page) : role === "Market" ? t("Market offers") : role === "Driver" ? t("My route") : t("My harvest")} <small>${esc(trStage(lang, s.stage))}${s.version ? " · v" + s.version : ""}</small></h1></div>
+ ${admin() && page === "Trip planner" ? btn("Settings", icon("sliders") + t("Trip settings"), "", !editable()) : ""}</div>
+ ${!admin() ? (role === "Market" ? markets() : role === "Driver" ? driver() : farmer()) : page === "Trip planner" ? dashboard() : page === "Markets" ? markets() : page === "Cold storage" ? panel(icon("snow") + t("District cold store"), `<article>${coldCopy}${form("Storage", field("kg", t("Reserved kg"), s.storage.reserved, "number", 0.001), t("Update reservation"))}</article>`) : panel(t("Trip history"), `<article>${s.events.map((e) => `<p>v${e.v} · ${esc(t(e.user))} · ${esc(t(e.event))} · ${new Date(e.at).toLocaleTimeString()}</p>`).join("") || t("No actions yet")}</article>`, btn("Reset", t("Reset simulation")))}
+ <footer>AgroGrid · ${t("Fictional data · Estimates only")} · ${navigator.onLine ? t("Synced") : t("Offline")} ${new Date().toLocaleTimeString()}</footer></main>`;
+  if (
+    admin() &&
+    page === "Trip planner" &&
+    mapMode === "osm" &&
+    !osmFailed &&
+    navigator.onLine
+  ) {
+    const p = s.p,
+      plan = s.plans.find((o) => o.id === focusId) || p;
+    mountOsmMap(s, plan);
+  }
 }
 document.addEventListener("change", (e) => {
   if (e.target.id === "role") switchUser(e.target.value);
@@ -334,7 +566,7 @@ function switchUser(name) {
   window.scrollTo(0, 0);
   page = "Trip planner";
   dialog.close();
-  app.innerHTML = "Loading…";
+  app.innerHTML = t("Loading…");
   sync();
 }
 const read = (f) => {
@@ -359,7 +591,7 @@ document.addEventListener("submit", (e) => {
   const a = read(e.target);
   if (a.type === "Verify") {
     try {
-      if (!navigator.onLine) return toast("Reconnect to verify");
+      if (!navigator.onLine) return toast(t("Reconnect to verify"));
       const r = JSON.parse(a.record);
       fetch("/api/v1", { headers: { "X-Demo-Role": role } })
         .then(async (resp) => {
@@ -369,13 +601,13 @@ document.addEventListener("submit", (e) => {
         .then(({ receipt }) =>
           toast(
             receipt && sameJson(r, receipt)
-              ? "Matches latest server receipt"
-              : "Receipt does not match",
+              ? t("Matches latest server receipt")
+              : t("Receipt does not match"),
           ),
         )
-        .catch(() => toast("Reconnect to verify"));
+        .catch(() => toast(t("Reconnect to verify")));
     } catch {
-      toast("Paste valid receipt JSON");
+      toast(t("Paste valid receipt JSON"));
     }
     return;
   }
@@ -390,6 +622,19 @@ document.addEventListener("click", (e) => {
       return sync();
     case "Close":
       return dialog.close();
+    case "Lang":
+      lang = lang === "hi" ? "en" : "hi";
+      localStorage.setItem("lang", lang);
+      document.documentElement.lang = lang;
+      if (s?.offline) return offline();
+      break;
+    case "MapMode":
+      if (mapMode === "osm") mapMode = "svg";
+      else {
+        osmFailed = false;
+        mapMode = "osm";
+      }
+      break;
     case "role":
       return switchUser(id);
     case "page":
@@ -399,19 +644,27 @@ document.addEventListener("click", (e) => {
       focusId = id;
       break;
     case "Plus":
+      if (mapMode === "osm" && osmMap) {
+        osmMap.zoomIn();
+        return;
+      }
       zoom = Math.min(2, zoom + 0.25);
       break;
     case "Minus":
+      if (mapMode === "osm" && osmMap) {
+        osmMap.zoomOut();
+        return;
+      }
       zoom = Math.max(1, zoom - 0.25);
       break;
     case "Roads":
       return modal(
-        "Road status",
+        t("Road status"),
         Object.entries(s.roads)
-          .map(([edge, t]) => {
+          .map(([edge, mins]) => {
             const closed = s.closed.includes(edge),
               pending = s.reports.includes(edge);
-            return `<div class="road"><b>${edge.match(/[A-Z]\d?/g).join(" – ")} · ${t} min</b> ${pending ? "Reported" : closed ? "Closed" : "Open"} ${admin() ? btn("Road:" + edge, closed ? "Reopen" : pending ? "Confirm closure" : "Close road") + (pending ? btn("Dismiss:" + edge, "Dismiss") : "") : btn("Report:" + edge, "Report", "", pending || closed)}</div>`;
+            return `<div class="road"><b>${esc(rLabel(edge))} · ${mins} ${lang === "hi" ? "मिनट" : "min"}</b> ${pending ? t("Reported") : closed ? t("Closed") : t("Open")} ${admin() ? btn("Road:" + edge, closed ? t("Reopen") : pending ? t("Confirm closure") : t("Close road")) + (pending ? btn("Dismiss:" + edge, t("Dismiss")) : "") : btn("Report:" + edge, t("Report"), "", pending || closed)}</div>`;
           })
           .join(""),
       );
@@ -425,55 +678,62 @@ document.addEventListener("click", (e) => {
       });
     case "Settings":
       return modal(
-        "Trip settings",
+        t("Trip settings"),
         form(
           "Settings",
-          `<h3>Include harvests</h3>${s.lots.map((l) => check(l.name, l.name + " · " + l.kg + " kg", l.selected)).join("")}${field("depart", "Departure IST", s.depart, "time")}${field("capacity", "Truck 01 · Capacity (kg)", s.capacity, "number", 1, 1)}${check("available", "Truck available", s.available)}<h3>Confirm quotes for this group</h3>${s.offers.map((o) => field(o.id, "Mandi " + o.id + " · Freight ₹", o.freight)).join("")}`,
-          "Recalculate trip",
+          `<h3>${t("Include harvests")}</h3>${s.lots.map((l) => check(l.name, esc(fName(l.name)) + " · " + l.kg + " " + (lang === "hi" ? "किग्रा" : "kg"), l.selected)).join("")}${field("depart", t("Departure IST"), s.depart, "time")}${field("capacity", t("Truck 01 · Capacity (kg)"), s.capacity, "number", 1, 1)}${check("available", t("Truck available"), s.available)}<h3>${t("Confirm quotes for this group")}</h3>${s.offers.map((o) => field(o.id, esc(pName(o.id)) + (lang === "hi" ? " · भाड़ा ₹" : " · Freight ₹"), o.freight)).join("")}`,
+          t("Recalculate trip"),
         ),
       );
     case "Details":
       return modal(
-        "Market comparison",
+        t("Market comparison"),
         s.plans
           .map(
             (o) =>
-              `<h3>Mandi ${esc(o.id)} · ${esc(o.reason || money(o.net))}</h3>${money(o.net + o.freight * 100)} gross − ${money(o.freight * 100)} freight<br>Arrival ${clock(o.eta)} · Cutoff ${clock(o.cut)} · ${o.eta != null ? o.margin + " min margin" : "No path"}`,
+              `<h3>${esc(pName(o.id))} · ${esc(o.reason ? t(o.reason) : money(o.net))}</h3>${money(o.net + o.freight * 100)} ${lang === "hi" ? "कुल" : "gross"} − ${money(o.freight * 100)} ${lang === "hi" ? "भाड़ा" : "freight"}<br>${lang === "hi" ? "पहुँच" : "Arrival"} ${clock(o.eta)} · ${t("Cutoff")} ${clock(o.cut)} · ${o.eta != null ? o.margin + (lang === "hi" ? " मिनट अंतर" : " min margin") : t("No path")}`,
           )
           .join("") +
           note(
-            "Eligible offers rank by net proceeds, then time margin and driving time. Freight is shared by weight.",
+            t(
+              "Eligible offers rank by net proceeds, then time margin and driving time. Freight is shared by weight.",
+            ),
           ),
       );
     case "Edit": {
       const o = s.offers.find((o) => o.id === id);
       return modal(
-        "Mandi " + esc(id),
+        esc(pName(id)),
         form(
           "Market",
           `<input name="id" type="hidden" value="${esc(id)}">` +
-            field("price", "₹ per kg", o.price, "number", 0.01, 0.01) +
-            select("grade", "Grade", o.grade, ["A", "B"]) +
-            field("capacity", "Buyer capacity (kg)", o.capacity) +
-            field("open", "Opening", o.open, "time") +
-            field("cut", "Cutoff", o.cut, "time") +
-            check("verified", "Buyer confirmed", o.verified),
+            field("price", t("₹ per kg"), o.price, "number", 0.01, 0.01) +
+            select("grade", t("Grade"), o.grade, ["A", "B"]) +
+            field("capacity", t("Buyer capacity (kg)"), o.capacity) +
+            field("open", t("Opening"), o.open, "time") +
+            field("cut", t("Cutoff"), o.cut, "time") +
+            check("verified", t("Buyer confirmed"), o.verified),
         ),
       );
     }
     case "Lot": {
       const l = readStorage(role) || s.lot;
+      const nodeLabels = {
+        P1: `${pName("P1")} (P1)`,
+        P2: `${pName("P2")} (P2)`,
+        P3: `${pName("P3")} (P3)`,
+      };
       return modal(
-        "Tomato harvest",
+        t("Tomato harvest"),
         form(
           "Harvest",
-          field("kg", "Weight (kg)", l.kg, "number", 0.001, 0.001) +
-            select("grade", "Grade", l.grade, ["A", "B"]) +
-            field("ready", "Ready IST", l.ready, "time") +
-            select("node", "Pickup pin", l.node, ["P1", "P2", "P3"]) +
-            field("landmark", "Landmark", l.landmark, "text") +
-            btn("Draft", "Save draft on device"),
-          "Submit harvest",
+          field("kg", t("Weight (kg)"), l.kg, "number", 0.001, 0.001) +
+            select("grade", t("Grade"), l.grade, ["A", "B"]) +
+            field("ready", t("Ready IST"), l.ready, "time") +
+            select("node", t("Pickup pin"), l.node, ["P1", "P2", "P3"], nodeLabels) +
+            field("landmark", t("Landmark"), l.landmark, "text") +
+            btn("Draft", t("Save draft on device")),
+          t("Submit harvest"),
         ),
       );
     }
@@ -483,35 +743,42 @@ document.addEventListener("click", (e) => {
         dialog.close();
         if (s.offline) {
           offline();
-          toast("Saved on device");
+          toast(t("Saved on device"));
         } else render();
       }
       return;
     case "Sale":
       return modal(
-        "Sale record",
+        t("Sale record"),
         form(
           "Settle",
-          field("slip", "Sale slip ID", "", "text") +
+          field("slip", t("Sale slip ID"), "", "text") +
             s.p.stops
               .map((l) =>
-                field(l.name, l.name + " · Accepted kg", l.kg, "number", 0.001),
+                field(
+                  l.name,
+                  esc(fName(l.name)) +
+                    (lang === "hi" ? " · स्वीकृत किग्रा" : " · Accepted kg"),
+                  l.kg,
+                  "number",
+                  0.001,
+                ),
               )
               .join("") +
-            field("price", "Actual ₹ per kg", s.p.price, "number", 0.01) +
-            field("freight", "Final freight ₹", s.p.freight) +
-            field("deductions", "Deductions ₹", 0) +
-            '<label>Disposition of any rejected produce<input name="remainder"></label>',
-          "Close trip",
+            field("price", t("Actual ₹ per kg"), s.p.price, "number", 0.01) +
+            field("freight", t("Final freight ₹"), s.p.freight) +
+            field("deductions", t("Deductions ₹"), 0) +
+            `<label>${t("Disposition of any rejected produce")}<input name="remainder"></label>`,
+          t("Close trip"),
         ),
       );
     case "Verify":
       return modal(
-        "Verify receipt",
+        t("Verify receipt"),
         form(
           "Verify",
-          '<label>Paste receipt JSON<textarea name="record" required></textarea></label>',
-          "Compare",
+          `<label>${t("Paste receipt JSON")}<textarea name="record" required></textarea></label>`,
+          t("Compare"),
         ),
       );
     case "Download": {
@@ -523,28 +790,18 @@ document.addEventListener("click", (e) => {
       return a.click();
     }
     case "Reset":
-      if (!confirm("Reset the shared simulation to the original morning?"))
+      if (!confirm(t("Reset the shared simulation to the original morning?")))
         return;
       page = "Trip planner";
       break;
     case "Accept":
     case "Decline": {
       const p = s.options[0];
-      if (
-        !confirm(
-          type +
-            " " +
-            s.lot.kg +
-            " kg to Mandi " +
-            p.id +
-            " for estimated " +
-            money(p.net) +
-            " after " +
-            money(p.fee) +
-            " freight?",
-        )
-      )
-        return;
+      const promptMsg =
+        lang === "hi"
+          ? `${pName(p.id)} के लिए ${s.lot.kg} किग्रा उपज (${money(p.fee)} भाड़े के बाद अनुमानित ${money(p.net)}) — क्या आप ${type === "Accept" ? "स्वीकार" : "मना"} करते हैं?`
+          : `${type} ${s.lot.kg} kg to ${pName(p.id)} for estimated ${money(p.net)} after ${money(p.fee)} freight?`;
+      if (!confirm(promptMsg)) return;
       return sync({ type });
     }
     default:

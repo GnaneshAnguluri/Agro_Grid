@@ -75,6 +75,9 @@ test("API validation, idempotency enforcement, methods, CWD independence & UTF-8
   const api = base + "/api/v1";
   const indexRes = await fetch(base + "/");
   assert.equal(indexRes.status, 200);
+  const i18nRes = await fetch(base + "/i18n.js");
+  assert.equal(i18nRes.status, 200);
+  assert.match(i18nRes.headers.get("content-type"), /text\/javascript/);
   const putRes = await fetch(api, { method: "PUT", headers: { "X-Demo-Role": "Coordinator" } });
   assert.equal(putRes.status, 405);
   const badJson = await fetch(api, { method: "POST", headers: { "X-Demo-Role": "Coordinator" }, body: "{bad" });
