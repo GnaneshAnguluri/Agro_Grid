@@ -76,4 +76,3 @@ class Position(Base):
     lat: Mapped[float]
     lng: Mapped[float]
     accuracy: Mapped[float]
-
