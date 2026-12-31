@@ -1,0 +1,174 @@
+{
+  "depart": 420,
+  "capacity": 1200,
+  "available": true,
+  "closed": [],
+  "reports": [],
+  "stage": "Draft",
+  "version": 0,
+  "decisions": {},
+  "events": [],
+  "picked": {},
+  "lots": [
+    {
+      "name": "Asha",
+      "node": "P1",
+      "landmark": "Water tower",
+      "solo": 600,
+      "ready": 420,
+      "grade": "A",
+      "selected": true,
+      "id": "L1",
+      "g": 200000
+    },
+    {
+      "name": "Imran",
+      "node": "P2",
+      "landmark": "Village school",
+      "solo": 800,
+      "ready": 420,
+      "grade": "A",
+      "selected": true,
+      "id": "L2",
+      "g": 300000
+    },
+    {
+      "name": "Meera",
+      "node": "P3",
+      "landmark": "Temple gate",
+      "solo": 1000,
+      "ready": 420,
+      "grade": "A",
+      "selected": true,
+      "id": "L3",
+      "g": 500000
+    }
+  ],
+  "offers": [
+    {
+      "id": "A",
+      "cut": 600,
+      "open": 420,
+      "capacity": 1500,
+      "grade": "A",
+      "verified": true,
+      "rate": 2000,
+      "fee": 120000
+    },
+    {
+      "id": "B",
+      "cut": 540,
+      "open": 420,
+      "capacity": 1500,
+      "grade": "A",
+      "verified": true,
+      "rate": 2300,
+      "fee": 280000
+    },
+    {
+      "id": "C",
+      "cut": 570,
+      "open": 420,
+      "capacity": 1500,
+      "grade": "A",
+      "verified": true,
+      "rate": 2200,
+      "fee": 150000
+    }
+  ],
+  "storage": {
+    "capacity": 10000,
+    "rate": 80,
+    "incident": false,
+    "bookings": []
+  },
+  "roads": {
+    "DP1": 10,
+    "P1P2": 10,
+    "P2P3": 10,
+    "P3X": 5,
+    "XA": 20,
+    "XB": 50,
+    "XC": 30,
+    "XY": 55,
+    "YC": 60
+  },
+  "places": {
+    "D": {
+      "lat": 26.5618,
+      "lng": 81.0308,
+      "en": "Nigohan Depot",
+      "hi": "निगोहाँ डिपो",
+      "areaEn": "Lucknow South",
+      "areaHi": "दक्षिण लखनऊ"
+    },
+    "P1": {
+      "lat": 26.6795,
+      "lng": 80.9817,
+      "en": "Mohanlalganj",
+      "hi": "मोहनलालगंज",
+      "areaEn": "Lucknow",
+      "areaHi": "लखनऊ"
+    },
+    "P2": {
+      "lat": 26.77,
+      "lng": 81.12,
+      "en": "Gosainganj",
+      "hi": "गोसाईंगंज",
+      "areaEn": "Lucknow",
+      "areaHi": "लखनऊ"
+    },
+    "P3": {
+      "lat": 26.8529,
+      "lng": 80.9989,
+      "en": "Gomti Nagar",
+      "hi": "गोमती नगर",
+      "areaEn": "Lucknow",
+      "areaHi": "लखनऊ"
+    },
+    "X": {
+      "lat": 26.8745,
+      "lng": 81.0348,
+      "en": "Chinhat Jn",
+      "hi": "चिनहट जं.",
+      "areaEn": "NH-27",
+      "areaHi": "NH-27"
+    },
+    "Y": {
+      "lat": 26.9833,
+      "lng": 80.8833,
+      "en": "BKT Bypass",
+      "hi": "बीकेटी बाईपास",
+      "areaEn": "Kisan Path",
+      "areaHi": "किसान पथ"
+    },
+    "A": {
+      "lat": 26.9263,
+      "lng": 81.1929,
+      "en": "Barabanki Mandi",
+      "hi": "बाराबंकी मंडी",
+      "areaEn": "Barabanki",
+      "areaHi": "बाराबंकी"
+    },
+    "B": {
+      "lat": 26.5471,
+      "lng": 80.4878,
+      "en": "Unnao Mandi",
+      "hi": "उन्नाव मंडी",
+      "areaEn": "Unnao NH-27",
+      "areaHi": "उन्नाव NH-27"
+    },
+    "C": {
+      "lat": 26.8696,
+      "lng": 80.8638,
+      "en": "Dubagga Mandi",
+      "hi": "दुबग्गा मंडी",
+      "areaEn": "Lucknow",
+      "areaHi": "लखनऊ"
+    }
+  },
+  "day": "2027-01-10",
+  "vehicle": "T1",
+  "ref": "TR1",
+  "receipts": {}
+}

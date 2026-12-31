@@ -7,7 +7,14 @@ import networkx as nx
 
 
 def morning():
-    return json.loads(Path("data/morning.json").read_text(encoding="utf8"))
+    for candidate in (
+        Path(__file__).resolve().parents[1] / "data" / "morning.json",
+        Path(__file__).resolve().parents[2] / "data" / "morning.json",
+        Path("data/morning.json"),
+    ):
+        if candidate.is_file():
+            return json.loads(candidate.read_text(encoding="utf8"))
+    raise FileNotFoundError("data/morning.json")
 
 
 def split(amount, weights):

@@ -29,8 +29,9 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from .fleet import Experiment, solve
 from .forecast import status
-from .models import Account, Event, Login, Position, Scenario, Session, Trip, demo
+from .models import Account, Event, Login, Position, Scenario, Session, Trip, demo, engine
 from .planner import compare
+from .seed import seed
 from .workflow import apply, check, project
 
 app = FastAPI(title="AgroGrid")
@@ -55,7 +56,19 @@ class Plan(Command):
     depart_at: datetime
 
 
+_seeded = False
+
+
+def ensure_demo_seeded():
+    global _seeded
+    if _seeded or not demo or engine.dialect.name != "sqlite":
+        return
+    seed()
+    _seeded = True
+
+
 def db_session():
+    ensure_demo_seeded()
     with Session() as db:
         yield db
 
@@ -398,13 +411,14 @@ def diff(sid: str, ctx=Depends(auth)):
 
 @app.websocket(root + "/events")
 async def events(ws: WebSocket):
-    if ws.headers.get("origin") != os.getenv(
-        "PUBLIC_ORIGIN", "http://127.0.0.1:8000"
-    ) and not (
-        demo
-        and ws.headers.get("origin")
-        in ("http://127.0.0.1:5173", "http://127.0.0.1:8000")
-    ):
+    allowed = {os.getenv("PUBLIC_ORIGIN", "http://127.0.0.1:8000")}
+    for env_key in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+        host = os.getenv(env_key)
+        if host:
+            allowed.add(f"https://{host}")
+    if demo:
+        allowed.update(("http://127.0.0.1:5173", "http://127.0.0.1:8000"))
+    if ws.headers.get("origin") not in allowed:
         return await ws.close()
     await ws.accept()
     last = None

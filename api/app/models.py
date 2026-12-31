@@ -7,7 +7,12 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 load_dotenv()
 demo = os.getenv("APP_ENV", "demo") == "demo"
-url = os.environ.get("DATABASE_URL", "sqlite:///morning.sqlite")
+default_url = (
+    "sqlite:////tmp/morning.sqlite"
+    if os.getenv("VERCEL")
+    else "sqlite:///morning.sqlite"
+)
+url = os.environ.get("DATABASE_URL", default_url)
 if not demo and not url.startswith("postgresql+psycopg://"):
     raise RuntimeError("Configure a separate PostgreSQL database")
 engine = create_engine(url)
