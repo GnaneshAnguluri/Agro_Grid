@@ -22,7 +22,41 @@ const esc = (x) =>
   String(x)
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;");
+    .replaceAll("'", "&#39;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+const readStorage = (k, fallback = null) => {
+  try {
+    const raw = localStorage.getItem(k);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+function sameJson(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a))
+    return a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+  const ka = Object.keys(a),
+    kb = Object.keys(b);
+  return (
+    ka.length === kb.length &&
+    ka.every((k) => Object.hasOwn(b, k) && sameJson(a[k], b[k]))
+  );
+}
+const getPendingRoads = () => {
+  const list = readStorage("pendingRoads", []);
+  const legacy = localStorage.getItem("pendingRoad");
+  if (legacy && !list.includes(legacy)) list.push(legacy);
+  return Array.isArray(list) ? list : [];
+};
+const setPendingRoads = (list) => {
+  localStorage.removeItem("pendingRoad");
+  if (list.length) localStorage.setItem("pendingRoads", JSON.stringify(list));
+  else localStorage.removeItem("pendingRoads");
+};
 const paths = {
   leaf: "M12 22V11M12 13Q2 14 2 5Q12 4 12 13M12 10Q12 1 22 2Q22 12 12 10",
   truck:
@@ -44,8 +78,8 @@ const icon = (k) =>
   `<svg class="icon" viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`;
 const btn = (action, label = action, style = "", disabled = false) =>
   `<button type="button" data-action="${action}" class="${style}" ${disabled ? "disabled" : ""}>${label}</button>`;
-const field = (name, title, v, type = "number", step = 1) =>
-  `<label>${title}<input name="${name}" value="${esc(type === "time" ? clock(v) : v)}" type="${type}" ${type === "number" ? 'min="0" step="' + step + '"' : ""} required></label>`;
+const field = (name, title, v, type = "number", step = 1, min = 0) =>
+  `<label>${title}<input name="${name}" value="${esc(type === "time" ? clock(v) : v)}" type="${type}" ${type === "number" ? 'min="' + min + '" step="' + step + '"' : ""} required></label>`;
 const select = (name, title, v, list) =>
   `<label>${title}<select name="${name}">${list.map((x) => `<option ${v === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>`;
 const check = (name, label, on) =>
@@ -70,20 +104,25 @@ function toast(msg) {
 dialog.addEventListener("close", () =>
   document.body.append(document.querySelector("#toast")),
 );
-let busy = false;
+let busy = false,
+  syncSeq = 0,
+  getAbort;
 function offline() {
-  const cached = JSON.parse(localStorage.getItem("lot:" + role) || "null");
+  const cached = readStorage("lot:" + role);
+  const draft = readStorage(role);
   app.innerHTML =
     '<main class="narrow">' +
     panel(
       "Offline · Simulation",
-      "<article>Choose a previously opened farmer profile to save a harvest draft. Reconnect for current terms.<p>" +
+      "<article>Choose a previously opened farmer profile to save a harvest draft. Reconnect for current terms." +
+        (draft ? note("Draft saved on device") : "") +
+        "<p>" +
         roles
           .slice(1, 4)
           .map((n) => btn("role:" + n))
           .join(" ") +
         "</p>" +
-        (cached ? btn("Lot", "Edit " + role + " harvest") : "") +
+        (cached ? btn("Lot", "Edit " + esc(role) + " harvest") : "") +
         btn("Refresh", "Retry") +
         "</article>",
     ) +
@@ -93,40 +132,60 @@ function offline() {
 async function sync(action, background = false) {
   const actor = role;
   if (action && busy) return;
-  if (action && s.offline)
+  if (action && s?.offline)
     return toast("Reconnect to submit. Use Save draft on device.");
+  if (action && !s) return toast("Loading trip state…");
+  if (!action) {
+    getAbort?.abort();
+    getAbort = new AbortController();
+  }
+  const seq = ++syncSeq;
   if (action) busy = true;
   try {
     const r = await fetch("/api/v1", {
       method: action ? "POST" : "GET",
-      headers: { "X-Demo-Role": role },
+      headers: { "X-Demo-Role": actor },
+      signal: action ? undefined : getAbort?.signal,
       body:
         action &&
         JSON.stringify({
           ...action,
           request: action.request || crypto.randomUUID(),
-          rev: action.rev ?? s.rev,
+          rev: action.rev ?? s?.rev,
         }),
     });
-    const data = await r.json();
+    let data = null;
+    try {
+      data = await r.json();
+    } catch {}
     if (!r.ok) {
-      toast(data.error);
+      toast(data?.error || "Request failed");
       if (r.status === 409) {
         dialog.close();
+        if (action) busy = false;
+        await sync();
+      } else if (action?.type === "Report" && r.status === 400) {
+        if (action) busy = false;
         await sync();
       }
       return;
     }
+    if (!data) throw Error("Invalid response");
     if (
+      seq !== syncSeq ||
       actor !== role ||
       (background &&
         (dialog.open ||
-          data.rev <= s.rev ||
+          (s?.rev != null && data.rev <= s.rev) ||
           document.querySelector("form:focus-within")))
     )
       return;
-    if (actor === "Driver" && data.reports.includes(localStorage.pendingRoad))
-      localStorage.removeItem("pendingRoad");
+    if (actor === "Driver") {
+      const pending = getPendingRoads().filter(
+        (e) => !data.reports.includes(e) && !data.closed.includes(e),
+      );
+      setPendingRoads(pending);
+    }
     if (data.lot)
       localStorage.setItem("lot:" + actor, JSON.stringify(data.lot));
     if (action?.type === "Reset") {
@@ -135,6 +194,7 @@ async function sync(action, background = false) {
         localStorage.removeItem("lot:" + n);
       }
       localStorage.removeItem("pendingRoad");
+      localStorage.removeItem("pendingRoads");
     }
     if (action) {
       dialog.close();
@@ -145,9 +205,13 @@ async function sync(action, background = false) {
     focusId = "";
     render();
   } catch (e) {
-    if (!action && !background) offline();
+    if (e?.name === "AbortError") return;
+    if (!action && !background && actor === role) offline();
     if (action?.type === "Report") {
-      localStorage.setItem("pendingRoad", action.edge);
+      const pending = getPendingRoads();
+      if (!pending.includes(action.edge)) pending.push(action.edge);
+      setPendingRoads(pending);
+      dialog.close();
       render();
     }
     toast("Offline · reconnect to refresh or confirm changes");
@@ -167,13 +231,16 @@ function dashboard() {
   const rows = s.lots
     .map((l) => {
       const a = p.shares[l.name];
-      return `<tr><td><b class="avatar">${l.name[0]}</b> ${l.name}</td><td>${l.node} · ${esc(l.landmark)}</td><td>${l.kg} kg</td><td>${money((20 * l.kg - l.solo) * 100)}</td><td>${a && ok ? money(a.fee) : "—"}</td><td><b>${a && ok ? money(a.net) : "—"}</b> ${a && ok && a.net < a.solo ? "⚠ Below solo" : ""}</td><td>${a ? s.decisions[l.name] || "Pending" : "Excluded"}</td><td>${btn("role:" + l.name, "Review →", "plain")}</td></tr>`;
+      const soloNet = 2 * Math.round(l.kg * 1000) - Math.round(l.solo * 100);
+      return `<tr><td><b class="avatar">${esc(l.name[0])}</b> ${esc(l.name)}</td><td>${esc(l.node)} · ${esc(l.landmark)}</td><td>${l.kg} kg</td><td>${money(soloNet)}</td><td>${a && ok ? money(a.fee) : "—"}</td><td><b>${a && ok ? money(a.net) : "—"}</b> ${a && ok && a.net < a.solo ? "⚠ Below solo" : ""}</td><td>${a ? esc(s.decisions[l.name] || "Pending") : "Excluded"}</td><td>${btn("role:" + esc(l.name), "Review →", "plain")}</td></tr>`;
     })
     .join("");
-  const route = `<div class="canvas"><div class="drawing" style="width:${zoom * 100}%">${map(s, plan)}</div><aside>${btn("Plus", "+")}${btn("Minus", "−")}</aside></div><div class="legend"><span>● Pickup</span><span>◆ Mandi</span><span>━ Route to ${plan.id}</span><span>┄ Other road</span></div><div class="line">${plan.stops ? ["Depot " + clock(s.depart), ...plan.stops.map((l) => l.name + " " + clock(l.time)), "Mandi " + plan.id + " " + clock(plan.eta)].join(" → ") : "No route available"}</div>`;
-  return `${s.issue ? note(s.issue + " · Restore original road conditions and recheck weights before resuming.") : ""}${s.change ? note(s.change + " · Version " + s.version) : ""}${s.reports.length ? note("Review pending road reports in Road status.") : ""}
+  const freeTruckKg =
+    (Math.round(s.capacity * 1000) - Math.round(p.kg * 1000)) / 1000;
+  const route = `<div class="canvas"><div class="drawing" style="width:${zoom * 100}%">${map(s, plan)}</div><aside>${btn("Plus", "+")}${btn("Minus", "−")}</aside></div><div class="legend"><span>● Pickup</span><span>◆ Mandi</span><span>━ Route to ${esc(plan.id)}</span><span>┄ Other road</span></div><div class="line">${plan.stops?.length ? ["Depot " + clock(s.depart), ...plan.stops.map((l) => esc(l.name) + " " + clock(l.time)), "Mandi " + esc(plan.id) + " " + clock(plan.eta)].join(" → ") : "No route available"}</div>`;
+  return `${s.issue ? note(esc(s.issue) + " · Restore original road conditions and recheck weights before resuming.") : ""}${s.change ? note(esc(s.change) + " · Version " + s.version) : ""}${s.reports.length ? note("Review pending road reports in Road status.") : ""}
  <div class="stats">${stat("box", "Total harvest", p.kg.toLocaleString("en-IN") + " kg", Object.keys(p.shares).length + " farmers · Tomatoes")}
- ${stat("truck", "Truck utilization", load + "%", s.capacity - p.kg + " kg free of " + s.capacity.toLocaleString("en-IN"))}
+ ${stat("truck", "Truck utilization", load + "%", freeTruckKg + " kg free of " + s.capacity.toLocaleString("en-IN"))}
  ${stat("wallet", "Net · Mandi " + (ok ? p.id : "—"), ok ? money(p.net) : "—", ok ? "After " + money(p.freight * 100) + " freight" : p.reason)}
  ${stat("trend", "Gain vs solo", ok ? (p.net >= solo ? "+" : "") + money(p.net - solo) : "—", money(solo) + " solo baseline")}</div>
  <div class="grid">${panel(icon("map") + "Route overview", route, btn("Roads", icon("road") + "Road status" + (s.closed.length ? " · " + s.closed.length + " closed" : "")))}
@@ -204,31 +271,32 @@ function farmer() {
     p = s.options[0],
     r = s.receipt,
     diff = p.net - s.previous;
-  const draft = JSON.parse(localStorage.getItem(role) || "null");
+  const draft = readStorage(role);
   return panel(
-    role + " · " + l.kg + " kg tomatoes",
-    `<article>${l.node} · ${esc(l.landmark)} · Ready ${clock(l.ready)} · Grade ${l.grade}
- ${draft ? note("Draft saved on device") : ""}${s.change ? note(s.change) : ""}
+    esc(role) + " · " + l.kg + " kg tomatoes",
+    `<article>${esc(l.node)} · ${esc(l.landmark)} · Ready ${clock(l.ready)} · Grade ${esc(l.grade)}
+ ${draft ? note("Draft saved on device") : ""}${s.change ? note(esc(s.change)) : ""}
  ${
    !l.selected || p.reason
      ? "No eligible trip for this lot"
-     : `<h2>Mandi ${p.id} · Estimated proceeds / अनुमानित राशि</h2><h1>${money(p.net)}</h1>${Number.isFinite(diff) && diff ? note(money(Math.abs(diff)) + (diff < 0 ? " less" : " more") + " than previous proposal") : ""}
+     : `<h2>Mandi ${esc(p.id)} · Estimated proceeds / अनुमानित राशि</h2><h1>${money(p.net)}</h1>${Number.isFinite(diff) && diff ? note(money(Math.abs(diff)) + (diff < 0 ? " less" : " more") + " than previous proposal") : ""}
  <p>${l.kg} kg × ₹${p.price} = ${money(p.net + p.fee)} gross</p><p>Your freight share by weight · ${money(p.fee)}</p><p>Solo estimate · ${money(p.solo)} ${p.net < p.solo ? "⚠ Shared trip pays less" : ""}</p>
  <p>Arrival ${clock(p.eta)} · Cutoff ${clock(p.cut)}</p>
- ${s.stage === "Awaiting approval" && !s.decision ? btn("Accept", "Accept / स्वीकार करें", "primary") + " " + btn("Decline", "Decline / मना करें") : s.decision || "Waiting for proposal"}
- <h3>All offers</h3>${s.options.map((o) => "Mandi " + o.id + " · " + (o.reason || money(o.net))).join("<br>")}`
+ ${s.stage === "Awaiting approval" && !s.decision ? btn("Accept", "Accept / स्वीकार करें", "primary") + " " + btn("Decline", "Decline / मना करें") : esc(s.decision || "Waiting for proposal")}
+ <h3>All offers</h3>${s.options.map((o) => "Mandi " + esc(o.id) + " · " + esc(o.reason || money(o.net))).join("<br>")}`
  }
- ${r ? `<h3>Receipt · v${r.version}</h3>${r.actual != null ? "Actual " + money(r.actual) + " · " + r.accepted + " kg accepted · " + esc(r.slip) : "Estimate only · No sale slip"}<p>${r.ref}</p>${btn("Download", "Download JSON")} ${btn("Verify", "Verify receipt")}` : ""}</article>`,
+ ${r ? `<h3>Receipt · v${r.version}</h3>${r.actual != null ? "Actual " + money(r.actual) + " · " + r.accepted + " kg accepted · " + esc(r.slip) : "Estimate only · No sale slip"}<p>${esc(r.ref)}</p>${btn("Download", "Download JSON")} ${btn("Verify", "Verify receipt")}` : ""}</article>`,
     btn("Lot", "Edit harvest", "", !editable()),
   );
 }
 function driver() {
   const next = s.stops.find((l) => !s.picked[l.name]);
+  const pending = getPendingRoads();
   return panel(
     "Driver · Truck 01",
-    `<article>${localStorage.pendingRoad ? note("Unsent road report " + localStorage.pendingRoad + " · " + btn("Report:" + localStorage.pendingRoad, "Retry report")) : ""}${s.issue ? note(s.issue) : ""}${s.reports.length ? note("Pending reports · " + s.reports.join(", ")) : ""}
- ${s.stage === "Draft" ? "Awaiting assignment" : `<h3>Depot ${clock(s.depart)} → Mandi ${s.id} ${clock(s.eta)}</h3>${s.stops.map((l) => `<p>${s.picked[l.name] ? "✓" : clock(l.time)} · ${l.name} · ${esc(l.landmark)} · ${l.kg} kg</p>`).join("")}`}
- ${s.stage === "Awaiting approval" && !s.confirmed ? btn("Confirm", "Confirm availability", "primary") : s.stage === "Dispatched" && !s.reports.length ? (next ? form("Pickup", field("kg", next.name + " · Loaded kg", next.kg, "number", 0.001), "Confirm pickup") : btn("Deliver", "Confirm delivery", "primary")) : s.confirmed ? "Driver confirmed" : ""}</article>`,
+    `<article>${pending.map((edge) => note("Unsent road report " + esc(edge) + " · " + btn("Report:" + esc(edge), "Retry report"))).join("")}${s.issue ? note(esc(s.issue)) : ""}${s.reports.length ? note("Pending reports · " + esc(s.reports.join(", "))) : ""}
+ ${s.stage === "Draft" ? "Awaiting assignment" : `<h3>Depot ${clock(s.depart)} → Mandi ${esc(s.id)} ${clock(s.eta)}</h3>${s.stops.map((l) => `<p>${s.picked[l.name] ? "✓" : clock(l.time)} · ${esc(l.name)} · ${esc(l.landmark)} · ${l.kg} kg</p>`).join("")}`}
+ ${s.stage === "Awaiting approval" && !s.confirmed ? btn("Confirm", "Confirm availability", "primary") : s.stage === "Dispatched" && !s.reports.length ? (next ? form("Pickup", field("kg", esc(next.name) + " · Loaded kg", next.kg, "number", 0.001, 0.001), "Confirm pickup") : btn("Deliver", "Confirm delivery", "primary")) : s.confirmed ? "Driver confirmed" : ""}</article>`,
     btn("Roads", "Report blockage"),
   );
 }
@@ -250,14 +318,18 @@ function render() {
   }</nav><div class="user"><b class="avatar">${role[0]}</b><select aria-label="Demo role" id="role">${roles.map((n) => `<option value="${n}" ${n === role ? "selected" : ""}>${n}${roles.indexOf(n) % 6 > 0 && roles.indexOf(n) < 4 ? " · Farmer" : ""}</option>`).join("")}</select></div></div></header>
  <main class="${admin() ? "" : "narrow"}"><div class="title"><div><div class="meta"><em>● Simulation</em> Uttar Pradesh · 06:45 IST</div><h1>${admin() ? page : role === "Market" ? "Market offers" : role === "Driver" ? "My route" : "My harvest"} <small>${s.stage}${s.version ? " · v" + s.version : ""}</small></h1></div>
  ${admin() && page === "Trip planner" ? btn("Settings", icon("sliders") + "Trip settings", "", !editable()) : ""}</div>
- ${!admin() ? (role === "Market" ? markets() : role === "Driver" ? driver() : farmer()) : page === "Trip planner" ? dashboard() : page === "Markets" ? markets() : page === "Cold storage" ? panel(icon("snow") + "District cold store", `<article>Simulated holding space · ${1500 - s.storage.reserved} kg free of 1,500 kg. Separate from trip pricing and dispatch.${form("Storage", field("kg", "Reserved kg", s.storage.reserved, "number", 0.001), "Update reservation")}</article>`) : panel("Trip history", `<article>${s.events.map((e) => `<p>v${e.v} · ${e.user} · ${e.event} · ${new Date(e.at).toLocaleTimeString()}</p>`).join("") || "No actions yet"}</article>`, btn("Reset", "Reset simulation"))}
+ ${!admin() ? (role === "Market" ? markets() : role === "Driver" ? driver() : farmer()) : page === "Trip planner" ? dashboard() : page === "Markets" ? markets() : page === "Cold storage" ? panel(icon("snow") + "District cold store", `<article>Simulated holding space · ${(1500000 - Math.round(s.storage.reserved * 1000)) / 1000} kg free of 1,500 kg. Separate from trip pricing and dispatch.${form("Storage", field("kg", "Reserved kg", s.storage.reserved, "number", 0.001), "Update reservation")}</article>`) : panel("Trip history", `<article>${s.events.map((e) => `<p>v${e.v} · ${esc(e.user)} · ${esc(e.event)} · ${new Date(e.at).toLocaleTimeString()}</p>`).join("") || "No actions yet"}</article>`, btn("Reset", "Reset simulation"))}
  <footer>AgroGrid · Fictional data · Estimates only · ${navigator.onLine ? "Synced" : "Offline"} ${new Date().toLocaleTimeString()}</footer></main>`;
 }
 document.addEventListener("change", (e) => {
   if (e.target.id === "role") switchUser(e.target.value);
 });
 function switchUser(name) {
-  if (busy) return;
+  if (busy) {
+    const sel = document.querySelector("#role");
+    if (sel) sel.value = role;
+    return;
+  }
   role = name;
   window.scrollTo(0, 0);
   page = "Trip planner";
@@ -290,10 +362,13 @@ document.addEventListener("submit", (e) => {
       if (!navigator.onLine) return toast("Reconnect to verify");
       const r = JSON.parse(a.record);
       fetch("/api/v1", { headers: { "X-Demo-Role": role } })
-        .then((resp) => resp.json())
+        .then(async (resp) => {
+          if (!resp.ok) throw Error("Verify failed");
+          return resp.json();
+        })
         .then(({ receipt }) =>
           toast(
-            receipt && JSON.stringify(r) === JSON.stringify(receipt)
+            receipt && sameJson(r, receipt)
               ? "Matches latest server receipt"
               : "Receipt does not match",
           ),
@@ -353,7 +428,7 @@ document.addEventListener("click", (e) => {
         "Trip settings",
         form(
           "Settings",
-          `<h3>Include harvests</h3>${s.lots.map((l) => check(l.name, l.name + " · " + l.kg + " kg", l.selected)).join("")}${field("depart", "Departure IST", s.depart, "time")}${field("capacity", "Truck 01 · Capacity (kg)", s.capacity)}${check("available", "Truck available", s.available)}<h3>Confirm quotes for this group</h3>${s.offers.map((o) => field(o.id, "Mandi " + o.id + " · Freight ₹", o.freight)).join("")}`,
+          `<h3>Include harvests</h3>${s.lots.map((l) => check(l.name, l.name + " · " + l.kg + " kg", l.selected)).join("")}${field("depart", "Departure IST", s.depart, "time")}${field("capacity", "Truck 01 · Capacity (kg)", s.capacity, "number", 1, 1)}${check("available", "Truck available", s.available)}<h3>Confirm quotes for this group</h3>${s.offers.map((o) => field(o.id, "Mandi " + o.id + " · Freight ₹", o.freight)).join("")}`,
           "Recalculate trip",
         ),
       );
@@ -363,7 +438,7 @@ document.addEventListener("click", (e) => {
         s.plans
           .map(
             (o) =>
-              `<h3>Mandi ${o.id} · ${o.reason || money(o.net)}</h3>${money(o.net + o.freight * 100)} gross − ${money(o.freight * 100)} freight<br>Arrival ${clock(o.eta)} · Cutoff ${clock(o.cut)} · ${o.eta ? o.margin + " min margin" : "No path"}`,
+              `<h3>Mandi ${esc(o.id)} · ${esc(o.reason || money(o.net))}</h3>${money(o.net + o.freight * 100)} gross − ${money(o.freight * 100)} freight<br>Arrival ${clock(o.eta)} · Cutoff ${clock(o.cut)} · ${o.eta != null ? o.margin + " min margin" : "No path"}`,
           )
           .join("") +
           note(
@@ -373,11 +448,11 @@ document.addEventListener("click", (e) => {
     case "Edit": {
       const o = s.offers.find((o) => o.id === id);
       return modal(
-        "Mandi " + id,
+        "Mandi " + esc(id),
         form(
           "Market",
-          `<input name="id" type="hidden" value="${id}">` +
-            field("price", "₹ per kg", o.price, "number", 0.01) +
+          `<input name="id" type="hidden" value="${esc(id)}">` +
+            field("price", "₹ per kg", o.price, "number", 0.01, 0.01) +
             select("grade", "Grade", o.grade, ["A", "B"]) +
             field("capacity", "Buyer capacity (kg)", o.capacity) +
             field("open", "Opening", o.open, "time") +
@@ -387,12 +462,12 @@ document.addEventListener("click", (e) => {
       );
     }
     case "Lot": {
-      const l = JSON.parse(localStorage.getItem(role) || "null") || s.lot;
+      const l = readStorage(role) || s.lot;
       return modal(
         "Tomato harvest",
         form(
           "Harvest",
-          field("kg", "Weight (kg)", l.kg, "number", 0.001) +
+          field("kg", "Weight (kg)", l.kg, "number", 0.001, 0.001) +
             select("grade", "Grade", l.grade, ["A", "B"]) +
             field("ready", "Ready IST", l.ready, "time") +
             select("node", "Pickup pin", l.node, ["P1", "P2", "P3"]) +

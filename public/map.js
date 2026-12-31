@@ -67,6 +67,13 @@ for (const [x, y] of Object.values(points))
       (tree ? "#a3ca91" : i % 2 ? "#d8c9ac" : "#fff8e8") +
       '"/>';
   }
+const esc = (x) =>
+  String(x)
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 export function map(s, plan) {
   let svg =
     '<svg viewBox="0 0 740 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Simulated road network"><defs><pattern id="rows" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M1 0V5" stroke="#99b878" opacity=".22"/></pattern></defs><g transform="rotate(-16 360 160)">' +
@@ -79,12 +86,12 @@ export function map(s, plan) {
     const start = points[edge.match(/[A-Z]\d?/)[0]],
       d = "M" + start + curve;
     const closed = s.closed.includes(edge),
-      on = plan.path?.includes(edge);
+      on = !!(plan.stops?.length && plan.path?.includes(edge));
     svg +=
       "<g><title>" +
-      edge +
+      esc(edge) +
       " · " +
-      s.roads[edge] +
+      esc(s.roads[edge]) +
       ' min</title><path d="' +
       d +
       '" fill="none" stroke="white" stroke-width="10"/><path d="' +
@@ -142,7 +149,7 @@ export function map(s, plan) {
       '" height="25" rx="6" fill="' +
       (active ? "#ffe9b2" : "white") +
       '"/><text y="5" fill="#233831">' +
-      name +
+      esc(name) +
       "</text></g></g>";
   }
   return svg + "</svg>";

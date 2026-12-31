@@ -7,9 +7,11 @@ function num(x, min = 0, max = 100000, scale = 1) {
     Number.isFinite(x) &&
       x >= min &&
       x <= max &&
-      Math.abs(x * scale - Math.round(x * scale)) < 1e-7,
+      (scale === 1
+        ? Number.isInteger(x)
+        : Math.abs(x * scale - Math.round(x * scale)) < 1e-8),
   );
-  return x;
+  return Math.round(x * scale) / scale;
 }
 const time = (x) => num(x, 0, 1439);
 const grade = (x) => {
@@ -22,11 +24,16 @@ function label(x) {
 }
 export const editable = (s) =>
   ["Draft", "Awaiting approval", "Ready"].includes(s.stage);
-export function act(s, user, a) {
+export function act(state, user, a) {
+  check(a && typeof a === "object" && !Array.isArray(a));
+  const s = structuredClone(state);
   const admin = user === "Coordinator",
     driver = user === "Driver",
     lot = s.lots.find((l) => l.name === user);
-  const p = compare(s)[0],
+  const p =
+      s.locked && ["Dispatched", "Delivered"].includes(s.stage)
+        ? s.locked
+        : compare(s)[0],
     can = editable(s);
   let change = "",
     event = a.type;
@@ -35,7 +42,12 @@ export function act(s, user, a) {
       check(admin);
       return seed();
     case "Settings":
-      check(admin && can);
+      check(
+        admin &&
+          can &&
+          Array.isArray(a.names) &&
+          a.names.every((n) => typeof n === "string"),
+      );
       s.depart = num(a.depart, 405, 1439);
       s.capacity = num(a.capacity, 1, 10000);
       s.available = !!a.available;
@@ -54,20 +66,24 @@ export function act(s, user, a) {
       });
       change = "Harvest updated";
       break;
-    case "Market":
+    case "Market": {
       check(user === "Market" && can);
       const o = s.offers.find((o) => o.id === a.id);
-      check(o && a.open <= a.cut);
+      check(o);
+      const open = time(a.open),
+        cut = time(a.cut);
+      check(open <= cut);
       Object.assign(o, {
         price: num(a.price, 0.01, 10000, 100),
         capacity: num(a.capacity),
         grade: grade(a.grade),
-        open: time(a.open),
-        cut: time(a.cut),
+        open,
+        cut,
         verified: !!a.verified,
       });
       change = "Mandi " + o.id + " offer updated";
       break;
+    }
     case "Report":
       check(
         driver &&
@@ -78,17 +94,19 @@ export function act(s, user, a) {
       s.reports.push(a.edge);
       event += " " + a.edge;
       break;
-    case "Road":
+    case "Road": {
       check(
         admin &&
           Object.hasOwn(roads, a.edge) &&
           !["Delivered", "Closed"].includes(s.stage),
       );
-      s.reports = s.reports.filter((e) => e !== a.edge);
       if (a.dismiss) {
+        check(s.reports.includes(a.edge));
+        s.reports = s.reports.filter((e) => e !== a.edge);
         event = "Dismissed report " + a.edge;
         break;
       }
+      s.reports = s.reports.filter((e) => e !== a.edge);
       const open = s.closed.includes(a.edge);
       s.closed = open
         ? s.closed.filter((e) => e !== a.edge)
@@ -101,6 +119,7 @@ export function act(s, user, a) {
         change = "";
       }
       break;
+    }
     case "Storage":
       check(admin);
       s.storage.reserved = num(a.kg, 0, 1500, 1000);
@@ -131,11 +150,12 @@ export function act(s, user, a) {
       };
       if (a.type === "Decline") {
         s.stage = "Draft";
+        s.confirmed = false;
         s.change = user + " declined. Review the group and quotes.";
       }
       break;
     case "Confirm":
-      check(driver && s.stage === "Awaiting approval");
+      check(driver && s.stage === "Awaiting approval" && !s.confirmed);
       s.confirmed = true;
       break;
     case "Dispatch":
@@ -151,22 +171,26 @@ export function act(s, user, a) {
       s.stage = "Dispatched";
       s.locked = p;
       break;
-    case "Pickup":
+    case "Pickup": {
       check(driver && s.stage === "Dispatched" && !s.reports.length);
       const next = p.stops.find((l) => !s.picked[l.name]);
       check(next);
-      s.picked[next.name] = num(a.kg, 0.001, 10000, 1000);
-      if (a.kg !== next.kg) {
+      const kg = num(a.kg, 0.001, 10000, 1000);
+      s.picked[next.name] = kg;
+      if (kg !== next.kg) {
         s.stage = "Paused";
         s.issue = "Weight mismatch at " + next.name;
         s.mismatch = next.name;
       }
       break;
+    }
     case "Resume":
       check(
         admin &&
           s.stage === "Paused" &&
           !s.reports.length &&
+          !p.reason &&
+          s.locked &&
           JSON.stringify(p) === JSON.stringify(s.locked),
         "Restore original road conditions before continuing",
       );
@@ -186,39 +210,45 @@ export function act(s, user, a) {
       );
       s.stage = "Delivered";
       break;
-    case "Settle":
+    case "Settle": {
       check(admin && s.stage === "Delivered");
       const price = num(a.price, 0, 10000, 100),
-        fee = num(a.freight) + num(a.deductions);
+        freight = num(a.freight),
+        deductions = num(a.deductions),
+        fee = freight + deductions,
+        slip = label(a.slip);
+      let rem = "";
+      if (a.remainder !== undefined && a.remainder !== null && a.remainder !== "") {
+        check(typeof a.remainder === "string");
+        if (a.remainder.trim()) rem = label(a.remainder);
+      }
       const weights = Object.fromEntries(
         p.stops.map((l) => [l.name, Math.round(l.kg * 1000)]),
       );
-      const charges = split(fee * 100, weights);
-      s.sale = {
-        slip: label(a.slip),
-        price,
-        freight: a.freight,
-        deductions: a.deductions,
-      };
+      const charges = split(Math.round(fee * 100), weights);
+      s.sale = { slip, price, freight, deductions };
+      const pricePaise = Math.round(price * 100);
       for (const l of p.stops) {
         const accepted = num(a[l.name], 0, l.kg, 1000);
+        const acceptedGrams = Math.round(accepted * 1000);
+        const lotGrams = Math.round(l.kg * 1000);
         check(
-          accepted === l.kg || a.remainder?.trim(),
+          acceptedGrams === lotGrams || rem,
           "Record where rejected produce went",
         );
         Object.assign(s.receipts[l.name], {
           accepted,
-          rejected:
-            (Math.round(l.kg * 1000) - Math.round(accepted * 1000)) / 1000,
+          rejected: (lotGrams - acceptedGrams) / 1000,
           actualPrice: price,
           charges: charges[l.name],
-          actual: Math.round(accepted * price * 100) - charges[l.name],
-          slip: s.sale.slip,
+          actual: Math.round((acceptedGrams * pricePaise) / 1000) - charges[l.name],
+          slip,
         });
       }
-      if (a.remainder) s.sale.remainder = label(a.remainder);
+      if (rem) s.sale.remainder = rem;
       s.stage = "Closed";
       break;
+    }
     default:
       throw Error("Unknown action");
   }
@@ -243,7 +273,8 @@ export function act(s, user, a) {
   )
     s.stage = "Ready";
   s.events.unshift({ user, event, at: new Date().toISOString(), v: s.version });
-  return s;
+  for (const k of Object.keys(state)) delete state[k];
+  return Object.assign(state, s);
 }
 export function view(s, user) {
   const plans = compare(s),

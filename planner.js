@@ -43,16 +43,20 @@ export const seed = () => ({
   storage: { reserved: 0 },
 });
 export function split(amount, weights) {
-  const total = Object.values(weights).reduce((a, b) => a + b, 0);
-  const ids = Object.keys(weights).sort(
+  const keys = Object.keys(weights);
+  const total = keys.reduce((a, k) => a + weights[k], 0);
+  if (!keys.length || total <= 0)
+    return Object.fromEntries(keys.map((k) => [k, 0]));
+  const totalAmount = Math.round(amount);
+  const ids = [...keys].sort(
     (a, b) =>
-      ((amount * weights[b]) % total) - ((amount * weights[a]) % total) ||
-      a.localeCompare(b),
+      ((totalAmount * weights[b]) % total) -
+        ((totalAmount * weights[a]) % total) || a.localeCompare(b),
   );
   const result = {};
-  let left = amount;
+  let left = totalAmount;
   for (const k of ids)
-    left -= result[k] = Math.floor((amount * weights[k]) / total);
+    left -= result[k] = Math.floor((totalAmount * weights[k]) / total);
   for (let i = 0; i < left; i++) result[ids[i]]++;
   return result;
 }
@@ -75,6 +79,10 @@ const orders = (l) =>
   l.length
     ? l.flatMap((x) => orders(l.filter((y) => x !== y)).map((r) => [x, ...r]))
     : [[]];
+const cmpDesc = (a, b) =>
+  a === b ? 0 : a == null ? 1 : b == null ? -1 : b - a;
+const cmpAsc = (a, b) =>
+  a === b ? 0 : a == null ? 1 : b == null ? -1 : a - b;
 export function compare(s) {
   const lots = s.lots.filter((l) => l.selected),
     weights = Object.fromEntries(
@@ -85,40 +93,42 @@ export function compare(s) {
   return s.offers
     .map((o) => {
       let route;
-      for (const order of orders(lots)) {
-        let t = s.depart,
-          u = "D",
-          path = [],
-          drive = 0,
-          stops = [];
-        for (const l of [...order, { node: o.id }]) {
-          const leg = shortest(u, l.node, s.closed);
-          if (!leg) {
-            t = Infinity;
-            break;
+      if (lots.length) {
+        for (const order of orders(lots)) {
+          let t = s.depart,
+            u = "D",
+            path = [],
+            drive = 0,
+            stops = [];
+          for (const l of [...order, { node: o.id }]) {
+            const leg = shortest(u, l.node, s.closed);
+            if (!leg) {
+              t = Infinity;
+              break;
+            }
+            drive += leg.t;
+            path.push(...leg.path);
+            u = l.node;
+            t = Math.max(t + leg.t, l.ready ?? o.open);
+            if (l.name) {
+              stops.push({ ...l, time: t });
+              t += 5;
+            }
           }
-          drive += leg.t;
-          path.push(...leg.path);
-          u = l.node;
-          t = Math.max(t + leg.t, l.ready ?? o.open);
-          if (l.name) {
-            stops.push({ ...l, time: t });
-            t += 5;
-          }
+          if (
+            t < Infinity &&
+            (!route || t < route.eta || (t === route.eta && drive < route.drive))
+          )
+            route = { eta: t, path, drive, stops };
         }
-        if (
-          t < Infinity &&
-          (!route || t < route.eta || (t === route.eta && drive < route.drive))
-        )
-          route = { eta: t, path, drive, stops };
       }
-      const margin = o.cut - route?.eta;
+      const margin = route ? o.cut - route.eta : null;
       const reason = !kg
         ? "Select harvests"
         : !s.available
           ? "Truck unavailable"
           : kg > s.capacity
-            ? (grams - s.capacity * 1000) / 1000 + " kg overload"
+            ? (grams - Math.round(s.capacity * 1000)) / 1000 + " kg overload"
             : !o.verified
               ? "Unconfirmed"
               : s.depart > o.cut
@@ -132,7 +142,7 @@ export function compare(s) {
                       : margin < 0
                         ? -margin + " min late"
                         : "";
-      const freight = split(o.freight * 100, weights),
+      const freight = split(Math.round(o.freight * 100), weights),
         shares = {};
       let net = 0;
       for (const l of lots) {
@@ -142,7 +152,7 @@ export function compare(s) {
         shares[l.name] = {
           net: value,
           fee: freight[l.name],
-          solo: (20 * l.kg - l.solo) * 100,
+          solo: 2 * weights[l.name] - Math.round(l.solo * 100),
         };
         net += value;
       }
@@ -152,8 +162,8 @@ export function compare(s) {
       (a, b) =>
         Number(!!a.reason) - Number(!!b.reason) ||
         b.net - a.net ||
-        b.margin - a.margin ||
-        a.drive - b.drive ||
+        cmpDesc(a.margin, b.margin) ||
+        cmpAsc(a.drive, b.drive) ||
         a.id.localeCompare(b.id),
     );
 }
