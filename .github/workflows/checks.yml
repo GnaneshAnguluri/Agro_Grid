@@ -1,0 +1,38 @@
+name: AgroGrid checks
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  morning:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_USER: agro
+          POSTGRES_DB: agrogrid
+          POSTGRES_PASSWORD: disposable-ci
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U agro -d agrogrid" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      APP_ENV: demo
+      DATABASE_URL: postgresql+psycopg://agro:disposable-ci@127.0.0.1:5432/agrogrid
+      PUBLIC_ORIGIN: http://127.0.0.1:8011
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pip install -r api/requirements.txt
+      - run: ruff check api ml --select F,E9
+      - run: python -m pytest api/tests -q
+      - run: python -m alembic upgrade head && python -m api.app.seed --scenario morning
+      - run: npm ci --prefix web && npm run build
+      - run: cd web && npx playwright install --with-deps chromium
+      - run: |
+          python -m uvicorn api.app.main:app --port 8011 &
+          curl --retry 15 --retry-connrefused --retry-delay 2 -f http://127.0.0.1:8011/api/v1/ready
+          npm test --prefix web
