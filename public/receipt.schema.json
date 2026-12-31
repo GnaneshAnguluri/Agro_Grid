@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgroGrid receipt v1",
+  "description": "Money in paise except price and actualPrice in INR/kg. Weights in kg. Times in minutes since midnight IST except at (UTC).",
+  "type": "object",
+  "required": [
+    "ref",
+    "version",
+    "decision",
+    "at",
+    "market",
+    "kg",
+    "price",
+    "net",
+    "fee",
+    "solo",
+    "arrivalMinutes",
+    "cutoffMinutes"
+  ],
+  "properties": {
+    "ref": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "version": {
+      "type": "integer"
+    },
+    "decision": {
+      "enum": ["Accept", "Decline"]
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "market": {
+      "type": "string"
+    },
+    "slip": {
+      "type": "string"
+    },
+    "kg": {
+      "type": "number"
+    },
+    "price": {
+      "type": "number"
+    },
+    "actualPrice": {
+      "type": "number"
+    },
+    "accepted": {
+      "type": "number"
+    },
+    "rejected": {
+      "type": "number"
+    },
+    "net": {
+      "type": "number"
+    },
+    "fee": {
+      "type": "number"
+    },
+    "solo": {
+      "type": "number"
+    },
+    "arrivalMinutes": {
+      "type": "number"
+    },
+    "cutoffMinutes": {
+      "type": "number"
+    },
+    "charges": {
+      "type": "number"
+    },
+    "actual": {
+      "type": "number"
+    }
+  }
+}
