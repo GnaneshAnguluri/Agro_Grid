@@ -66,6 +66,8 @@ export type Storage = {
   }[];
 };
 export type State = {
+  transit?: boolean;
+  hold?: number;
   received?: number;
   role: string;
   user: string;

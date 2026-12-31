@@ -1,7 +1,9 @@
-from argon2 import PasswordHasher
-from .models import Account, Trip, Session, demo, engine, Base
-from .planner import morning
 import argparse
+
+from argon2 import PasswordHasher
+
+from .models import Account, Base, Session, Trip, demo, engine
+from .planner import morning
 
 roles = {
     "Coordinator": "ops",

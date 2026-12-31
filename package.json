@@ -1,9 +1,1 @@
-{
-  "name": "agrogrid",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "start": "node server.js",
-    "test": "node --test"
-  }
-}
+{"name":"agrogrid","private":true,"type":"module","scripts":{"start":"node scripts/run.mjs","build":"npm run build --prefix web","test":"node scripts/run.mjs test","legacy":"node server.js","test:legacy":"node --test api.test.js planner.test.js workflow.test.js"}}

@@ -74,8 +74,11 @@ export function TripMap({ s, p, lang }: { s: State; p: Plan; lang: string }) {
       <div className="line">
         {p.eta
           ? [
-              "Depot " + clock(s.depart),
-              ...p.stops.map((l) => l.name + " " + clock(l.time)),
+              (p.nodes[0] === "D" ? "Depot " : p.nodes[0] + " ") +
+                clock(s.depart),
+              ...p.stops
+                .filter((l) => !s.picked?.[l.id])
+                .map((l) => l.name + " " + clock(l.time)),
               "Mandi " + p.id + " " + clock(p.eta),
             ].join(" → ")
           : "No route available"}

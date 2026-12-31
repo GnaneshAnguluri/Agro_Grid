@@ -1,9 +1,11 @@
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
-from copy import deepcopy
+
 from fastapi import HTTPException
-from .planner import compare, groups, split, morning
+
 from .models import demo, now
+from .planner import compare, groups, morning, split
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -46,6 +48,8 @@ def project(s, u):
         change=s.get("change", ""),
         user=name,
         role=role,
+        transit=s.get("transit", False),
+        hold=s.get("hold"),
     )
     if role == "storage":
         return {**out, "storage": s["storage"]}
@@ -58,7 +62,7 @@ def project(s, u):
             **describe(s, best),
             "plans": plans,
             "best": best,
-            "groups": groups(s),
+            "groups": [] if s.get("transit") else groups(s),
             "forecast": "Unavailable · no validated data",
         }
     if role == "buyer":
@@ -147,7 +151,7 @@ def apply(s, u, kind, a):
         return a["grade"]
 
     stage = s["stage"]
-    editable = stage in ("Draft", "Awaiting approval", "Ready")
+    editable = not s.get("transit") and stage in ("Draft", "Awaiting approval", "Ready")
     stamp_now = now().isoformat()
     change = ""
     lot = next((l for l in s["lots"] if l["name"] == name), None)
@@ -166,8 +170,15 @@ def apply(s, u, kind, a):
             confirmed=False,
             receipts={},
             proposed=deepcopy(plan),
+            hold=None if plan["reason"] else now().timestamp() + 900,
         )
 
+    if kind in ("decisions", "confirm", "dispatch"):
+        check(
+            (s.get("hold") or 0) > now().timestamp(),
+            "Proposal expired. Request new terms.",
+            409,
+        )
     if kind == "reset":
         allow("ops")
         check(demo, "Disabled", 403)
@@ -254,6 +265,28 @@ def apply(s, u, kind, a):
                 change = f"Road {edge} " + ("reopened" if opening else "closed")
                 if not editable:
                     s.update(stage="Paused", issue=change)
+    elif kind == "reroute":
+        allow("ops")
+        check(stage == "Paused" and not s["reports"], "Resolve pending reports first")
+        fixed = [l for l in p["stops"] if l["id"] in s["picked"]]
+        earliest = max([s["depart"]] + [l["time"] + 5 for l in fixed])
+        s.update(
+            fixed=fixed,
+            depart=number("restart", earliest, 1439),
+            issue="",
+            transit=True,
+        )
+        check(not compare(s)[0]["reason"], "No feasible route from confirmed stop", 409)
+        proposal("Revised route from last confirmed stop · approvals required")
+        s.pop("locked", None)
+    elif kind == "renew":
+        allow("ops")
+        check(
+            stage in ("Awaiting approval", "Ready")
+            and (s.get("hold") or 0) <= now().timestamp(),
+            "Proposal has not expired",
+        )
+        proposal("Hold renewed. Please review again.")
     elif kind == "decisions":
         allow("farmer")
         check(
@@ -280,7 +313,8 @@ def apply(s, u, kind, a):
         )
         if decision == "Decline":
             s.update(
-                stage="Draft", change="A farmer declined. Review the group and freight."
+                stage="Paused" if s.get("transit") else "Draft",
+                change="A farmer declined. Review the group and freight.",
             )
     elif kind == "confirm":
         allow("driver")
@@ -298,7 +332,7 @@ def apply(s, u, kind, a):
             "Review approvals or road reports",
             409,
         )
-        s.update(stage="Dispatched", locked=deepcopy(p))
+        s.update(stage="Dispatched", locked=deepcopy(p), transit=True)
     elif kind == "pickup":
         allow("driver")
         check(stage == "Dispatched" and not s["reports"])
@@ -312,7 +346,10 @@ def apply(s, u, kind, a):
     elif kind == "resume":
         allow("ops")
         check(
-            stage == "Paused" and not s["reports"] and compare(s)[0] == p,
+            stage == "Paused"
+            and "locked" in s
+            and not s["reports"]
+            and compare(s)[0] == p,
             "Restore approved conditions before resuming",
         )
         s.update(stage="Dispatched", issue="")
@@ -437,7 +474,7 @@ def apply(s, u, kind, a):
             b = next((b for b in items if b["id"] == a.get("id")), None)
             check(b)
             if kind == "storage/intake":
-                check(b["status"] == "Reserved")
+                check(b["status"] == "Reserved" and not store["incident"])
                 b.update(
                     status="Stored",
                     g=number("g", 1, b["g"]),
@@ -462,6 +499,8 @@ def apply(s, u, kind, a):
             check(
                 not l["selected"] and l["g"] >= b["g"], "Lot reserved for storage", 409
             )
+    if s["stage"] not in ("Awaiting approval", "Ready"):
+        s["hold"] = None
     if change and editable:
         s["change"] = change
         if stage != "Draft":

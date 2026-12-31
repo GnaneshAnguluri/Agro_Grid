@@ -1,4 +1,5 @@
 from alembic import context
+
 from api.app.models import Base, engine
 
 with engine.connect() as conn:

@@ -225,3 +225,9 @@ __marimo__/
 *.sqlite*
 node_modules/
 *.log
+
+web/test-results/
+web/playwright-report/
+artifacts/
+imports/
+.ruff_cache/

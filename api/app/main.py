@@ -1,29 +1,37 @@
-import hashlib, json, secrets, time, os
+import asyncio
+import hashlib
+import json
+import os
+import secrets
+import time
 from copy import deepcopy
-from uuid import uuid4
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError
 from fastapi import (
+    Depends,
     FastAPI,
+    HTTPException,
     Request,
     Response,
-    Depends,
-    HTTPException,
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
-from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
-from pydantic import BaseModel, Field, ConfigDict
-from .models import Account, Trip, Event, Login, Session, Position, Scenario, demo
-from .workflow import apply, project, check
+
+from .fleet import Experiment, solve
+from .forecast import status
+from .models import Account, Event, Login, Position, Scenario, Session, Trip, demo
 from .planner import compare
-import asyncio
+from .workflow import apply, check, project
 
 app = FastAPI(title="AgroGrid")
 root = "/api/v1"
@@ -83,6 +91,12 @@ async def conflict(req, e):
     )
 
 
+@app.get(root + "/forecasts")
+def forecasts(ctx=Depends(auth)):
+    check(ctx[0].role == "ops", "Access denied", 403)
+    return [status(k) for k in ("price", "demand", "quality_loss")]
+
+
 @app.get(root + "/health")
 def health():
     return {"ok": True, "demo": demo}
@@ -98,7 +112,7 @@ def ready(db=Depends(db_session)):
 def login(a: Credentials, response: Response, req: Request, db=Depends(db_session)):
     check(req.headers.get("x-agro") == "web", "Invalid origin", 403)
     u = db.get(Account, a.username)
-    check(u, "Invalid credentials", 401)
+    check(u and (demo or u.org != "demo"), "Invalid credentials", 401)
     try:
         PasswordHasher().verify(u.password, a.password)
     except VerificationError:
@@ -162,7 +176,19 @@ def mutate(ctx, kind, cmd, extra=None):
     u, db, l = ctx
     a = {**cmd.model_dump(mode="json"), **(extra or {})}
     t = db.get(Trip, u.org, with_for_update=True)
-    digest = hashlib.sha256(json.dumps([kind, a], sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(
+        json.dumps(
+            [
+                kind,
+                {
+                    k: v
+                    for k, v in a.items()
+                    if kind != "lots" or k not in ("revision", "version")
+                },
+            ],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
     existing = db.scalar(
         select(Event).filter_by(org=u.org, actor=u.username, request=cmd.request_id)
     )
@@ -184,6 +210,8 @@ def mutate(ctx, kind, cmd, extra=None):
         "handover",
         "pickup",
         "resume",
+        "reroute",
+        "renew",
         "road",
     ):
         check(cmd.version == t.state["version"], "STALE_PLAN", 409)
@@ -396,9 +424,21 @@ async def events(ws: WebSocket):
             if msg != last:
                 await ws.send_json(msg)
                 last = msg
-            await asyncio.sleep(2)
+            try:
+                await asyncio.wait_for(ws.receive_text(), timeout=2)
+            except asyncio.TimeoutError:
+                pass
     except (WebSocketDisconnect, RuntimeError, OSError):
         pass
+
+
+@app.post(root + "/fleet")
+def fleet(a: Experiment, ctx=Depends(auth)):
+    check(ctx[0].role == "ops", "Access denied", 403)
+    try:
+        return solve(a)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 @app.post(root + "/{kind:path}")
@@ -420,5 +460,10 @@ if (dist / "assets").is_dir():
 def frontend(page: str):
     check(not page.startswith("api/"), "Unknown endpoint", 404)
     return FileResponse(
-        dist / (page if page in ("sw.js", "index.html") else "index.html")
+        dist
+        / (
+            page
+            if page in ("sw.js", "index.html", "receipt.schema.json")
+            else "index.html"
+        )
     )

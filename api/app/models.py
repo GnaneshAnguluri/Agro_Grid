@@ -1,8 +1,9 @@
 import os
-from datetime import datetime, timezone
-from sqlalchemy import create_engine, String, JSON, DateTime, UniqueConstraint
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from datetime import UTC, datetime
+
 from dotenv import load_dotenv
+from sqlalchemy import JSON, DateTime, UniqueConstraint, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 load_dotenv()
 demo = os.getenv("APP_ENV", "demo") == "demo"
@@ -14,7 +15,7 @@ Session = sessionmaker(engine)
 
 
 def now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Base(DeclarativeBase):

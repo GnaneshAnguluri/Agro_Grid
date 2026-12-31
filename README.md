@@ -1,35 +1,60 @@
 # AgroGrid
 
-Plan a shared tomato delivery for three small farms in Uttar Pradesh. Compare actual take-home estimates, see which roads affect arrival and ask each farmer to approve the current proposal. All locations, quotes, capacities and events are simulated.
+A farmer producer organisation in Lucknow coordinates a shared truck, compares net proceeds, responds to road reports and reconciles a tomato sale. This is an interactive simulation with fictional accounts. No payments or real reservations are made.
 
-## Run locally
+## Local quick start
 
-Use Node.js 24.18 or newer. No package installation, keys, container or internet connection is needed to run the server.
+Use Python 3.12 and Node 24. From the repository root in PowerShell run
 
-~~~sh
+~~~powershell
+python -m venv .venv
+.venv/Scripts/python -m pip install -r api/requirements.txt
+npm ci --prefix web
+npm run build
 npm test
 npm start
 ~~~
 
-Open [AgroGrid](http://127.0.0.1:4173/). Keep the terminal open. SQLite stores snapshots in the ignored demo.sqlite file. Use Activity → Reset simulation to start a new morning. Reset creates a fresh snapshot and retains history. Run only one server per database.
+On Linux or macOS replace .venv/Scripts/python with .venv/bin/python. The start command applies Alembic, seeds the morning idempotently and starts FastAPI with the built React client on [127.0.0.1:8000](http://127.0.0.1:8000). The default local demo uses morning.sqlite. For development use npm run dev --prefix web in another terminal. Build again after editing the client.
 
-## Three-minute walkthrough
+The older Node implementation remains available via npm run legacy on port 4173. It uses a separate demo.sqlite database. Its role switcher has no login protection. Keep both versions on loopback and use only fictional records.
 
-1. Start in Trip planner. The 07:00 departure carries 1,000 kg in a 1,200 kg truck. Solo transport leaves ₹17,600. Review the map, select a market to preview its route and open comparison details. The proposal always uses the highest-ranked eligible market.
-2. Mandi C leaves ₹20,500. B offers ₹1,000 more gross but adds ₹1,300 in freight. Against solo, C saves ₹900 on freight and adds ₹2,000 in crop value.
-3. Send C for approval. Review Asha's ₹300 share and ₹4,100 estimate. Accept, return to Coordinator and close X–C under Road status. C now arrives at 09:45, 15 minutes late. B wins at ₹20,200. Asha must review ₹4,040 and accept again. Closing X–B as well leaves A at ₹18,800.
-4. Use the top-right role menu to accept as each farmer. Confirm availability as Driver and dispatch as Coordinator. As Driver, confirm each weight and delivery. As Coordinator, record a simulated sale slip. Return to each farmer to compare actual and estimated proceeds. Download JSON and paste it into Verify receipt to compare against the latest record.
-5. Try 999 kg capacity under Trip settings, an expired offer as Market, a driver road report, or a cold storage reservation. Separate tabs share state with four-second polling. Save harvest drafts locally after opening a farmer profile. Reconnect before submitting. Pending road reports need a manual retry.
+## PostgreSQL with PostGIS
 
-## Implementation
+Copy .env.example to .env, choose a private URL-safe password and put the same password in POSTGRES_PASSWORD and DATABASE_URL. Only use a new database dedicated to the simulation. Keep .env out of version control. With Docker available, run
 
-- [Planner](planner.js) enumerates pickup permutations, runs Dijkstra on the open links, waits for harvest readiness and market opening, and includes five minutes per pickup. Eligible plans rank by net, arrival margin, driving time and market ID. Closing time is inclusive.
-- The API accepts kg with up to three decimals and INR/kg with up to two. Allocation uses integer grams and paise, with largest remainders awarded first and farmer IDs breaking ties. Gross amounts round per lot. Final costs include deductions distributed by loaded weight.
-- [Workflow](workflow.js) checks permissions within each simulated role, records approvals and pauses dispatch on conflicting conditions. The [server](server.js) serializes writes in a single process. GET /api/v1 with X-Demo-Role set to Coordinator returns a snapshot. POST to the same path with a JSON object containing type, rev and a unique request string. Stale revisions return HTTP 409. See [API tests](api.test.js) and the [receipt schema](public/receipt.schema.json).
-- [Interface](public/app.js) uses browser modules, local storage for drafts and a service worker for shell caching. The [schematic map](public/map.js) uses original SVG artwork. Travel minutes come from the fixture, independent of drawing scale.
+~~~sh
+docker compose --env-file .env -f infra/compose.yaml up -d --wait db
+python -m alembic upgrade head
+python -m api.app.seed --scenario morning
+python -m uvicorn api.app.main:app
+~~~
 
-## Scope and credits
+These Python commands assume an activated environment. The migration creates PostGIS and a spatial index on the latest position when using PostgreSQL. A migration role must have extension creation privileges. The API uses the configured URL. Use a restricted runtime role before any deployment. The multi-stage build is docker build -f infra/Dockerfile -t agrogrid:demo . from the root. See [release checks](docs/release.md) for verification limits.
 
-The user-supplied AgroGrid.docx provides the fictional scenario and acceptance figures. Runtime components are [Node.js](https://nodejs.org/), its built-in HTTP, SQLite and test modules, [SQLite](https://sqlite.org/) and standard browser APIs. [Prettier](https://prettier.io/) 3.6.2 formatted source during development. No external map tiles, live services, third-party application templates or runtime packages are used.
+## Demonstration
 
-This single-trip hackathon simulation uses a fixed 06:45 IST planning clock and selectable demo roles. Anyone with local access can switch roles. Use fictional data only. Receipt comparison is against the current server snapshot and requires the original field order. Cold storage is a separate capacity ledger. After dispatch, restore the approved route and resolve weight discrepancies before continuing. Live GPS, authentic buyer and vehicle integrations, secure accounts, multi-trip reservations, in-transit destination changes and a full Hindi translation remain outside this prototype.
+The sign-in form selects a fictional account and fills its demo password, Morning- followed by the exact username. Example: Morning-Asha. Sign out to change accounts. For simultaneous testing use separate browser profiles because tabs share a session. Signing out clears local drafts.
+
+1. **Coordinator** opens Trip planner. The 1,000 kg load uses 83% of T1. Review C at ₹20,500 against B at ₹20,200 and A at ₹18,800. C improves on solo by ₹2,900. Trip settings lists feasible subsets and their gains. Select a market card to preview the itinerary. The submit button always names the highest ranked eligible market.
+2. Send C for approval. **Asha** sees ₹4,100 after ₹300 freight. Accept. As Coordinator open Road status and close X–C. The detour to C now arrives 15 minutes late. The winning market changes to B and earlier approvals expire.
+3. **Asha**, **Imran** and **Meera** review the replacement. Asha sees ₹60 less. Accept with each account. The **Driver** confirms. Coordinator dispatches. Driver confirms each pickup, then enters a handover reference. Sharing browser location is optional. Use simulated coordinates only in this demo.
+4. **Market** can edit offers before dispatch and record received weight after handover. Coordinator closes the sale using the slip, actual rate, accepted weights, losses and charges. Each farmer can verify their current receipt, download JSON or dispute the result. A correction links to the prior amount.
+5. Under Activity choose Reset simulation. To demonstrate storage exclude a lot in Trip settings, then reserve it in Cold storage. **Storage** records intake, readings, incidents and release. To try a loss or fleet scenario open Scenarios. Experiments cannot dispatch a truck.
+
+A demo proposal has a 15-minute wall-clock hold. A coordinator must renew expired terms and collect fresh approvals. Trip departures, deadlines and readiness use the fictional day of 10 January 2027 IST. Road travel times are illustrative even in street-map mode. Receipts are estimates and settlement records, never proof of payment.
+
+## Validation and design
+
+- [Milestones and gaps](TASKS.md) · [API and release guide](docs/release.md) · [Receipt schema](web/public/receipt.schema.json)
+- [Morning fixture](data/morning.json) · [NetworkX planner](api/app/planner.py) · [Workflow](api/app/workflow.py) · [OR-Tools experiment](api/app/fleet.py) · [React workspaces](web/src/main.tsx)
+- The planner enumerates pickup orders, waits for readiness, adds five minutes per pickup and includes the buyer cutoff. It ranks by proceeds, margin, driving time and ID. Freight uses integer grams, paise and largest remainders with stable lot-ID ties. Production costs are excluded.
+- npm test runs the Python suite. npm run test:legacy exercises the original Node implementation. Playwright requires a disposable server. Its test resets the selected demo, so never point TEST_ORIGIN at a shared instance.
+
+## Sources and components
+
+The supplied AgroGrid.docx and AgroGrid_Build_Guide.docx provide the fictional fixtures, calculations and scope. Existing location labels, SVG rendering and Hindi strings come from the team's earlier branch. [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) supply optional [standard tiles](https://operations.osmfoundation.org/policies/tiles/). The app shell cache excludes external tiles.
+
+Web dependencies include [React](https://react.dev/), [TypeScript](https://www.typescriptlang.org/), [Vite](https://vite.dev/), [React Router](https://reactrouter.com/), [TanStack Query](https://tanstack.com/query), [Leaflet](https://leafletjs.com/), [idb](https://github.com/jakearchibald/idb), [Lucide](https://lucide.dev/), [OpenAPI TypeScript](https://openapi-ts.dev/), [Playwright](https://playwright.dev/) and [Prettier](https://prettier.io/). See [web lockfile](web/package-lock.json) for versions.
+
+Server and analysis use [Python](https://python.org/), [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/), [Pydantic](https://docs.pydantic.dev/), [SQLAlchemy](https://sqlalchemy.org/), [Alembic](https://alembic.sqlalchemy.org/), [Psycopg](https://www.psycopg.org/), [PostgreSQL](https://www.postgresql.org/), [PostGIS](https://postgis.net/), [SQLite](https://sqlite.org/), [argon2-cffi](https://argon2-cffi.readthedocs.io/), [NetworkX](https://networkx.org/), [OR-Tools](https://developers.google.com/optimization), [scikit-learn](https://scikit-learn.org/), [pytest](https://pytest.org/), [HTTPX](https://www.python-httpx.org/) and [Ruff](https://docs.astral.sh/ruff/). See [Python pins](api/requirements.txt). The legacy app uses [Node.js](https://nodejs.org/).

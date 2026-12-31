@@ -1,6 +1,8 @@
-import json, re
+import json
+import re
+from itertools import combinations, permutations
 from pathlib import Path
-from itertools import permutations, combinations
+
 import networkx as nx
 
 
@@ -49,13 +51,15 @@ def compare(s):
     for o in s["offers"]:
         mid = o["id"]
         route = None
-        for order in permutations(lots):
+        fixed = s.get("fixed", [])
+        onboard = {x["id"] for x in fixed}
+        for order in permutations(l for l in lots if l["id"] not in onboard):
             t = s["depart"]
             drive = 0
-            u = "D"
+            u = fixed[-1]["node"] if fixed else "D"
             path = []
-            nodes = ["D"]
-            stops = []
+            nodes = [u]
+            stops = fixed.copy()
             try:
                 for l in (*order, dict(node=mid, ready=o["open"])):
                     dt, edges, via = leg(u, l["node"])

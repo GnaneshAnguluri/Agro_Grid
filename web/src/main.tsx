@@ -1,3 +1,4 @@
+import { Fleet } from "./Fleet";
 import { createRoot } from "react-dom/client";
 import {
   useState,
@@ -328,7 +329,7 @@ function Panel({
   );
 }
 const eligible = (s: State) =>
-  ["Draft", "Awaiting approval", "Ready"].includes(s.stage);
+  !s.transit && ["Draft", "Awaiting approval", "Ready"].includes(s.stage);
 function Settings({ group }: { group?: string[] }) {
   const { s } = useApp(),
     driver = s.role === "driver";
@@ -478,7 +479,11 @@ function Dashboard() {
                 </p>
               ))}
             </details>
-            {s.stage === "Draft" ? (
+            {s.hold && s.hold * 1000 <= Date.now() ? (
+              <button className="primary" onClick={() => send("renew")}>
+                Renew proposal
+              </button>
+            ) : s.stage === "Draft" ? (
               <button
                 className="primary"
                 disabled={!ok || busy}
@@ -501,9 +506,24 @@ function Dashboard() {
                 Dispatch truck
               </button>
             ) : s.stage === "Paused" ? (
-              <button onClick={() => send("resume")}>
-                Resume approved trip
-              </button>
+              <>
+                <button onClick={() => send("resume")}>
+                  Resume approved trip
+                </button>
+                <Form action="reroute" button="Propose a revised route">
+                  <Input
+                    k="restart"
+                    type="time"
+                    label="Restart at last confirmed stop"
+                    v={Math.max(
+                      s.depart,
+                      ...p.stops
+                        .filter((l) => s.picked[l.id])
+                        .map((l) => l.time + 5),
+                    )}
+                  />
+                </Form>
+              </>
             ) : (
               <em>
                 {s.stage} · Driver {s.confirmed ? "confirmed" : "pending"}
@@ -825,7 +845,9 @@ function Farmer({ page }: { page: string }) {
             <p>
               Arrival {clock(p.eta)} · Buyer closes {clock(p.cut)}
             </p>
-            {s.stage === "Awaiting approval" && !s.decision ? (
+            {s.stage === "Awaiting approval" &&
+            (s.hold || 0) * 1000 > Date.now() &&
+            !s.decision ? (
               ["Accept", "Decline"].map((d) => (
                 <button
                   key={d}
@@ -976,11 +998,13 @@ function Driver({ page }: { page: string }) {
             {s.picked[l.id] ? "✓" : clock(l.time)} · {l.landmark} · {kg(l.g)}
           </p>
         ))}
-        {s.stage === "Awaiting approval" && !s.confirmed && (
-          <button className="primary" onClick={() => send("confirm")}>
-            Confirm availability
-          </button>
-        )}
+        {s.stage === "Awaiting approval" &&
+          (s.hold || 0) * 1000 > Date.now() &&
+          !s.confirmed && (
+            <button className="primary" onClick={() => send("confirm")}>
+              Confirm availability
+            </button>
+          )}
         {s.stage === "Dispatched" && (
           <>
             <button onClick={() => set(!track)}>
@@ -1434,8 +1458,7 @@ function App() {
       if (path === "logout") {
         await (await drafts).clear("drafts");
         client.clear();
-        navigate("/");
-        say("");
+        location.replace("/");
         return true;
       }
       await q.refetch();
@@ -1459,7 +1482,7 @@ function App() {
     [pending, queue] = useState<Values>();
   useEffect(() => {
     drafts.then(async (db) => {
-      if (s?.lot)
+      if (s?.lot && !busy && !q.isError)
         await db.put("drafts", { lot: s.lot, actor: s.user }, "cache");
       cache(await db.get("drafts", "cache"));
       queue(await db.get("drafts", "road"));
@@ -1548,6 +1571,17 @@ function App() {
                 : "Synced " + new Date(q.dataUpdatedAt).toLocaleTimeString()}
           </small>
         </div>
+        {s.hold && (
+          <p>
+            {s.hold * 1000 > Date.now()
+              ? "Truck and buyer hold until " +
+                new Date(s.hold * 1000).toLocaleTimeString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                }) +
+                " IST · 15 min demo hold"
+              : "Proposal expired · Coordinator must renew"}
+          </p>
+        )}
         {s.change && <div className="note">{t(s.change)}</div>}
         {s.position && (
           <div className="note">
@@ -1589,7 +1623,10 @@ function App() {
           ) : page === "trips" ? (
             <Roads />
           ) : page === "lab" ? (
-            <Lab />
+            <>
+              <Lab />
+              <Fleet csrf={s.csrf} />
+            </>
           ) : (
             <ActivityLog />
           )}
@@ -1614,4 +1651,3 @@ createRoot(document.getElementById("root")!).render(
 );
 if (import.meta.env.PROD && "serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js");
-

@@ -1,2 +1,19 @@
-import {defineConfig} from 'vite'
-export default defineConfig({server:{proxy:{'/api':{target:'http://127.0.0.1:8000',ws:true}}}})
+import { defineConfig } from "vite";
+export default defineConfig({
+  server: { proxy: { "/api": { target: "http://127.0.0.1:8000", ws: true } } },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          leaflet: ["leaflet"],
+          react: [
+            "react",
+            "react-dom",
+            "react-router-dom",
+            "@tanstack/react-query",
+          ],
+        },
+      },
+    },
+  },
+});

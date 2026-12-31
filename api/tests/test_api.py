@@ -1,8 +1,10 @@
-from uuid import uuid4
 import time
+from uuid import uuid4
+
 import pytest
-from sqlalchemy import create_engine
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+
 from api.app import models, seed
 from api.app.main import app
 

@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "title": "AgroGrid trip receipt v2",
+  "description": "Mass fields in grams. Amounts in paise. Rate in paise/kg. Timestamps include UTC offset.",
+  "required": [
+    "version",
+    "ref",
+    "lot",
+    "decision",
+    "at",
+    "market",
+    "rate",
+    "arrival",
+    "cutoff",
+    "g",
+    "fee",
+    "net",
+    "solo"
+  ],
+  "properties": {
+    "ref": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "decision": {
+      "enum": [
+        "Accept",
+        "Decline"
+      ]
+    },
+    "market": {
+      "type": "string"
+    },
+    "lot": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "arrival": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "cutoff": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "type": "integer"
+    },
+    "rate": {
+      "type": "integer"
+    },
+    "fee": {
+      "type": "integer"
+    },
+    "net": {
+      "type": "integer"
+    },
+    "solo": {
+      "type": "integer"
+    },
+    "g": {
+      "type": "integer"
+    },
+    "accepted_g": {
+      "type": "integer"
+    },
+    "returned_g": {
+      "type": "integer"
+    },
+    "quality_loss_g": {
+      "type": "integer"
+    },
+    "charges": {
+      "type": "integer"
+    },
+    "actual": {
+      "type": "integer"
+    },
+    "actual_rate": {
+      "type": "integer"
+    }
+  }
+}

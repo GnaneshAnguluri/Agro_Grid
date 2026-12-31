@@ -1,4 +1,5 @@
 from alembic import op
+
 from api.app.models import Base
 
 revision = "001"

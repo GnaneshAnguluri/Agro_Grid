@@ -1,4 +1,4 @@
-from api.app.planner import morning, compare, split
+from api.app.planner import compare, morning, split
 
 
 def test_fixture():
