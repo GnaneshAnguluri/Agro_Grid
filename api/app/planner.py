@@ -148,8 +148,10 @@ def compare(s):
 
 def groups(s):
     results = []
-    for n in range(1, len(s["lots"]) + 1):
-        for ids in combinations([l["id"] for l in s["lots"]], n):
+    held = {b["lot"] for b in s["storage"]["bookings"] if b["status"] != "Released"}
+    eligible = [l["id"] for l in s["lots"] if l["id"] not in held]
+    for n in range(1, len(eligible) + 1):
+        for ids in combinations(eligible, n):
             p = compare(
                 {**s, "lots": [dict(l, selected=l["id"] in ids) for l in s["lots"]]}
             )[0]

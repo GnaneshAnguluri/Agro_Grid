@@ -36,6 +36,7 @@ test("complete morning on isolated test server", async ({
   await expect(asha.getByText(/₹60 less/)).toBeVisible({ timeout: 12000 });
   for (const page of [asha, await login("Imran"), await login("Meera")]) {
     await page.reload();
+    await page.getByRole("checkbox", { name: /I understand/ }).check();
     await page.getByRole("button", { name: /^Accept revised/ }).click();
     await expect(page.getByRole("status")).toContainText("decisions");
   }
@@ -55,6 +56,18 @@ test("complete morning on isolated test server", async ({
   await op.getByText("Close trip").click();
   await asha.getByRole("link", { name: "Receipts" }).click();
   await expect(asha.getByText(/Actual ₹4,040/)).toBeVisible({ timeout: 12000 });
+  await expect(asha.getByText(/acknowledged a reduction of ₹60/)).toBeVisible();
+  await asha.getByText("Verify with server").click();
+  await expect(asha.getByRole("status")).toContainText("Server record matches");
+  const download = asha.waitForEvent("download");
+  await asha.getByText("Download JSON").click();
+  expect((await download).suggestedFilename()).toBe("receipt.json");
+  await asha.getByLabel("Discrepancy").fill("Loading fee correction");
+  await asha.getByText("Flag discrepancy").click();
+  await op.getByLabel("Correction ₹").fill("10");
+  await op.getByLabel("Evidence").fill("Amended slip");
+  await op.getByText("Issue linked adjustment").click();
+  await expect(asha.getByText(/Actual ₹4,050/)).toBeVisible({ timeout: 12000 });
   await asha.getByRole("button", { name: "Sign out" }).click();
   await expect(asha.getByLabel("Demo account")).toBeVisible();
 });

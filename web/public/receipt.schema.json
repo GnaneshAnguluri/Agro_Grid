@@ -19,15 +19,15 @@
     "solo"
   ],
   "properties": {
+    "requested_market": { "type": ["string", "null"] },
+    "loss_acknowledged": { "type": "boolean" },
+    "loss_paise": { "type": "integer", "minimum": 0 },
     "ref": {
       "type": "string",
       "format": "uuid"
     },
     "decision": {
-      "enum": [
-        "Accept",
-        "Decline"
-      ]
+      "enum": ["Accept", "Decline", "Request"]
     },
     "market": {
       "type": "string"

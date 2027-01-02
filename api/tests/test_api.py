@@ -78,7 +78,17 @@ def test_trip(user):
     assert send(ops, "plans/TR1/replan", version=1, edge="XC")["net_paise"] == 2020000
     assert send(asha, path, 409, version=1, decision="Accept")["code"] == "STALE_PLAN"
     for c in (asha, imran, meera):
-        send(c, path, version=2, decision="Accept")
+        option = c.get("state").json()["options"][0]
+        send(c, path, 409, version=2, decision="Accept")
+        send(
+            c,
+            path,
+            version=2,
+            decision="Accept",
+            acknowledge_loss=True,
+            market=option["id"],
+            net_paise=option["net"],
+        )
     send(driver, "confirm", version=2)
     send(ops, "trips/TR1/dispatch", version=2)
     send(ops, "trips/TR1/dispatch", 409, version=2)
@@ -141,3 +151,112 @@ def test_scenario_storage(user):
     send(store, "storage/release", id=id, g=198000, bill=100, destination="A")
     send(store, "storage/settings", incident=True, rate=80, capacity=10000)
     send(c, "storage/bookings", 422, **a)
+
+
+def test_farmer_chooses_alternative(user):
+    ops = user("Coordinator")
+    farmer = user("Asha")
+    driver = user("Driver")
+    decide = "plans/TR1/decisions"
+    send(
+        ops,
+        "plans",
+        201,
+        lot_ids=["L1", "L2", "L3"],
+        depart_at="2027-01-10T07:00:00+05:30",
+        vehicle_id="T1",
+    )
+    send(farmer, decide, decision="Accept", version=1)
+    send(ops, "road", edge="XC", version=1)
+    assert farmer.get("state").json()["loss"] == 6000
+    send(farmer, decide, 422, decision="Request", market="C", version=2)
+    send(farmer, decide, decision="Request", market="A", version=2)
+    send(ops, "trips/TR1/dispatch", 409, version=2)
+    send(driver, "review-market", 403, market="A", version=2)
+    send(ops, "review-market", 422, market="C", version=2)
+    result = send(ops, "review-market", market="A", version=2)
+    assert (
+        result["market_id"] == "A"
+        and result["version"] == 3
+        and not result["decisions"]
+    )
+    assert farmer.get("state").json()["options"][0]["net"] == 376000
+    send(
+        farmer,
+        decide,
+        409,
+        decision="Accept",
+        market="B",
+        net_paise=404000,
+        acknowledge_loss=True,
+        version=3,
+    )
+    for c in [farmer, user("Imran"), user("Meera")]:
+        net = c.get("state").json()["options"][0]["net"]
+        r = send(
+            c,
+            decide,
+            decision="Accept",
+            market="A",
+            net_paise=net,
+            acknowledge_loss=True,
+            version=3,
+        )
+        assert r["receipt"]["loss_acknowledged"]
+    send(driver, "confirm", version=3)
+    assert send(ops, "trips/TR1/dispatch", version=3)["locked"]["id"] == "A"
+
+
+def test_storage_instead_of_reroute(user):
+    ops = user("Coordinator")
+    farmer = user("Asha")
+    send(
+        ops,
+        "plans",
+        201,
+        lot_ids=["L1", "L2", "L3"],
+        depart_at="2027-01-10T07:00:00+05:30",
+        vehicle_id="T1",
+    )
+    send(ops, "road", version=1, edge="XC")
+    send(
+        user("Imran"),
+        "plans/TR1/decisions",
+        version=2,
+        decision="Accept",
+        market="B",
+        acknowledge_loss=True,
+        net_paise=606000,
+    )
+    state = farmer.get("state").json()
+    assert state["cold"]["cost"] == 16000
+    body = dict(revision=state["revision"], version=2, weight_g=200000, cost=16000)
+    send(ops, "store-lot", 403, **body)
+    send(farmer, "store-lot", 409, **dict(body, cost=1))
+    result = send(farmer, "store-lot", **body)
+    assert result["cold"]["booking"] == "Reserved"
+    assert not result["lot"]["selected"]
+    send(farmer, "store-lot", 409, **body)
+    state = ops.get("state").json()
+    assert not state["decisions"] and not state["hold"] and state["stage"] == "Draft"
+    assert all("L1" not in m["ids"] for m in state["matches"])
+    send(ops, "trips/TR1/dispatch", 409, version=2)
+
+
+def test_match_and_switch(user):
+    ops = user("Coordinator")
+    state = ops.get("state").json()
+    assert state["matches"][0]["gain"] == 290000
+    small = next(m for m in state["matches"] if m["vehicle"] == "T2")
+    assert small["g"] <= 700000
+    body = dict(version=0, revision=state["revision"], **small)
+    send(ops, "match", 409, **dict(body, gain=0))
+    result = send(ops, "match", **body)
+    assert result["vehicle"] == "T2" and result["capacity"] == 700
+    assert result["best"]["fee"] == small["fee"]
+    assert any(m["vehicle"] == "T1" for m in result["matches"])
+    send(ops, "demo-switch", 403, username="Unknown")
+    send(ops, "demo-switch", username="Asha")
+    snapshot = ops.get("state").json()
+    assert snapshot["user"] == "Asha" and "lots" not in snapshot
+    send(ops, "reset", 403)

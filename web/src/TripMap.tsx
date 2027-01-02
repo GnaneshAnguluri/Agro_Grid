@@ -11,7 +11,8 @@ const coords = (id: string): L.LatLngTuple => {
   return [p.lat, p.lng];
 };
 export function TripMap({ s, p, lang }: { s: State; p: Plan; lang: string }) {
-  const [geo, toggle] = useState(false),
+  const [failed, mark] = useState(false),
+    [geo, toggle] = useState(false),
     el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!geo || !el.current) return;
@@ -22,7 +23,10 @@ export function TripMap({ s, p, lang }: { s: State; p: Plan; lang: string }) {
       attribution:
         '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
     })
-      .on("tileerror", () => toggle(false))
+      .on("tileerror", () => {
+        mark(true);
+        toggle(false);
+      })
       .addTo(m);
     for (const id of Object.keys(places))
       L.circleMarker(coords(id), {
@@ -46,7 +50,7 @@ export function TripMap({ s, p, lang }: { s: State; p: Plan; lang: string }) {
       L.circleMarker([s.position.lat, s.position.lng], {
         color: Date.now() / 1000 - s.position.measured > 120 ? "gray" : "blue",
       })
-        .bindTooltip("T1")
+        .bindTooltip(s.vehicle)
         .addTo(m);
     return () => {
       m.remove();
@@ -58,11 +62,21 @@ export function TripMap({ s, p, lang }: { s: State; p: Plan; lang: string }) {
         <h2>
           <Map /> {lang === "hi" ? "मार्ग" : "Route overview"}
         </h2>
-        <button onClick={() => toggle(!geo)}>
+        <button
+          onClick={() => {
+            mark(false);
+            toggle(!geo);
+          }}
+        >
           <MapPinned size={16} />
           {geo ? "Diagram" : "Street map"}
         </button>
       </div>
+      {failed && (
+        <div className="map-fallback">
+          Street tiles unavailable. Showing the route diagram.
+        </div>
+      )}
       {geo ? (
         <div ref={el} style={{ height: 335 }} />
       ) : (

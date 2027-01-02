@@ -112,7 +112,9 @@ export function Fleet({ csrf }: { csrf: string }) {
           {error}
         </div>
         <div>
-          {r ? (
+          {r?.status === "Manual review" ? (
+            <p>No verified allocation yet. Review manually or retry.</p>
+          ) : r ? (
             <>
               <h3>{r.status} truck allocation</h3>
               {r.trucks.map((t) => (
