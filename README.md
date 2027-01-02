@@ -34,7 +34,7 @@ These Python commands assume an activated environment. The migration creates Pos
 
 ## Demonstration
 
-The sign-in form selects a fictional account and fills its demo password, Morning- followed by the exact username. Example: Morning-Asha. Sign out to change accounts. For simultaneous testing use separate browser profiles because tabs share a session. Signing out clears local drafts.
+The sign-in form selects a fictional account and fills its demo password, Morning- followed by the exact username. Example: Morning-Asha. Use the account selector in the header to switch roles during the demo. For simultaneous testing use separate browser profiles because tabs share a session. Signing out clears local drafts.
 
 1. **Coordinator** opens Trip planner. The 1,000 kg load uses 83% of T1. Review C at ₹20,500 against B at ₹20,200 and A at ₹18,800. C improves on solo by ₹2,900. Trip settings lists feasible subsets and their gains. Select a market card to preview the itinerary. The submit button always names the highest ranked eligible market.
 2. Send C for approval. **Asha** sees ₹4,100 after ₹300 freight. Accept. As Coordinator open Road status and close X–C. The detour to C now arrives 15 minutes late. The winning market changes to B and earlier approvals expire.
@@ -43,6 +43,12 @@ The sign-in form selects a fictional account and fills its demo password, Mornin
 5. Under Activity choose Reset simulation. To demonstrate storage exclude a lot in Trip settings, then reserve it in Cold storage. **Storage** records intake, readings, incidents and release. To try a loss or fleet scenario open Scenarios. Experiments cannot dispatch a truck.
 
 A demo proposal has a 15-minute wall-clock hold. A coordinator must renew expired terms and collect fresh approvals. Trip departures, deadlines and readiness use the fictional day of 10 January 2027 IST. Road travel times are illustrative even in street-map mode. Receipts are estimates and settlement records, never proof of payment.
+
+## Alternative demo path
+
+In a draft, open **Auto-pool** to compare the best eligible group for each available simulated truck. The planner ranks groups by combined gain over solo transport. Check the included farmers and individual returns before submitting. Applying a recommendation only changes the draft. The demo handles one active shipment at a time.
+
+After closing the route to C, switch to Asha before approving the replacement plan. Choose **Reserve cold storage** to review the one-day S1 fee and confirm the reservation. This removes her lot from the shipment and clears prior approvals. Switch back to Coordinator to see the remaining 800 kg and verify the reservation in Cold storage. Future sale prices are unknown, so storage cannot guarantee a better return.
 
 ## Rerouting and farmer choice
 

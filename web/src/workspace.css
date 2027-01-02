@@ -677,3 +677,102 @@ select:focus {
 #toast:not(:empty) {
   pointer-events: none;
 }
+.tools {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tools .pool-button {
+  margin-left: auto;
+  color: #075840;
+  background: #e3f4e8;
+  border-color: #a3d2b3;
+}
+.tools .pool-button:hover {
+  background: #cfebd6;
+}
+.user .quick-role {
+  background: #eaf4ed;
+  color: #14573f;
+  border-radius: 8px;
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px;
+}
+.pool-dialog .head {
+  position: sticky;
+  top: 0;
+  background: white;
+  z-index: 1;
+}
+.pool-dialog article {
+  padding-top: 0;
+}
+.match-card,
+.storage-choice {
+  border: 1px solid #c9ddd1;
+  border-radius: 13px;
+  padding: 16px;
+  margin: 12px 0;
+}
+.match-card:first-of-type {
+  background: #eff9f1;
+}
+.match-card > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.match-card progress {
+  accent-color: #08764e;
+  width: 100%;
+  height: 9px;
+  display: block;
+  margin-bottom: 4px;
+}
+.match-card h3,
+.match-card p,
+.storage-choice p {
+  margin: 8px 0;
+}
+.match-card button {
+  width: 100%;
+}
+.storage-choice {
+  background: #f2f8fd;
+  border-color: #c5dced;
+  color: #174c68;
+}
+.storage-choice small {
+  display: block;
+  line-height: 1.5;
+  color: #355569;
+  margin-bottom: 12px;
+}
+@media (max-width: 560px) {
+  .bar .user select {
+    max-width: 94px;
+  }
+  .bar {
+    gap: 3px;
+  }
+  .bar .logo {
+    font-size: 18px;
+    gap: 5px;
+  }
+  .user button {
+    padding: 6px;
+  }
+  .tools a {
+    width: 100%;
+  }
+  .tools .pool-button {
+    margin-left: 0;
+  }
+  .tools button {
+    flex: 1;
+    padding-inline: 7px;
+  }
+  .bar .user {
+    max-width: 100%;
+  }
+}

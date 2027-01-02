@@ -330,7 +330,11 @@ function Settings({ group }: { group?: string[] }) {
           <Input k="depart" label="Departure IST" type="time" v={s.depart} />
         </>
       )}
-      <Input k="capacity" label="T1 · Capacity (kg)" v={s.capacity} />
+      <Input
+        k="capacity"
+        label={s.vehicle + " · Capacity (kg)"}
+        v={s.capacity}
+      />
       <Input
         k="available"
         type="checkbox"
@@ -351,6 +355,7 @@ function Settings({ group }: { group?: string[] }) {
 }
 function Dashboard() {
   const { s, t, lang, send, busy } = useApp();
+  const pool = useRef<HTMLDialogElement>(null);
   const [preview, focus] = useState(""),
     [edit, toggle] = useState(false),
     [group, pick] = useState<string[]>();
@@ -407,7 +412,7 @@ function Dashboard() {
           <Truck />,
           "Truck utilization",
           Math.round(p.g / s.capacity / 10) + "%",
-          s.capacity + " kg capacity",
+          s.vehicle + " · " + s.capacity + " kg capacity",
         )}
         {stat(
           <Wallet />,
@@ -481,6 +486,15 @@ function Dashboard() {
             <Link to="/ops/trips">
               <Route /> {t("Road status")} · {s.closed.length} closed
             </Link>
+            {s.demo && s.stage === "Draft" && (
+              <button
+                className="pool-button"
+                onClick={() => pool.current?.showModal()}
+              >
+                <Users />
+                Auto-pool
+              </button>
+            )}
             <button disabled={!eligible(s)} onClick={() => toggle(!edit)}>
               <SlidersHorizontal />
               {t("Trip settings")}
@@ -584,6 +598,67 @@ function Dashboard() {
           </div>
         </section>
       </div>
+      <dialog ref={pool} className="pool-dialog" aria-label="Pool comparison">
+        <div className="head">
+          <h2>Choose a shared truck</h2>
+          <button
+            aria-label="Close comparison"
+            onClick={() => pool.current?.close()}
+          >
+            ×
+          </button>
+        </div>
+        <article>
+          <p>
+            Best feasible group per available truck, ranked by added proceeds
+            over solo trips. Applying a group updates the draft only.
+          </p>
+          {!s.matches.length && (
+            <p>
+              No feasible pool. Check road status, offer windows and truck
+              availability.
+            </p>
+          )}
+          {s.matches
+            .filter(
+              (m, i, list) =>
+                list.findIndex((x) => x.vehicle === m.vehicle) === i,
+            )
+            .map((m, index) => {
+              const names = s.lots
+                .filter((l) => m.ids.includes(l.id))
+                .map((l) => l.name);
+              return (
+                <div className="match-card" key={m.vehicle}>
+                  <div>
+                    <b>
+                      {m.vehicle} · Mandi {m.market}
+                    </b>
+                    {!index && m.gain > 0 && <em>Highest gain</em>}
+                  </div>
+                  <h3>{names.join(", ")}</h3>
+                  <progress value={m.g} max={m.capacity * 1000} />
+                  <small>
+                    {kg(m.g)} of {m.capacity} kg · {money(m.fee)} freight
+                  </small>
+                  <p>
+                    {money(m.gain)} {m.gain < 0 ? "loss" : "gain"} vs solo ·{" "}
+                    {s.lots.length - names.length} outside this trip
+                  </p>
+                  <button
+                    className="primary"
+                    disabled={busy || !navigator.onLine}
+                    onClick={async () => {
+                      if (await send("match", m)) pool.current?.close();
+                    }}
+                  >
+                    Apply {m.vehicle} to draft
+                  </button>
+                </div>
+              );
+            })}
+        </article>
+      </dialog>
       {edit && eligible(s) && (
         <Panel
           title="Load & freight"
@@ -973,7 +1048,7 @@ function Driver({ page }: { page: string }) {
         api(
           "trips/TR1/positions",
           {
-            vehicle_id: "T1",
+            vehicle_id: s.vehicle,
             measured: timestamp / 1000,
             lat: coords.latitude,
             lng: coords.longitude,
@@ -990,7 +1065,7 @@ function Driver({ page }: { page: string }) {
   }, [track, s.stage]);
   if (page === "vehicles")
     return (
-      <Panel title="T1 · Vehicle and rates">
+      <Panel title={s.vehicle + " · Vehicle and rates"}>
         {eligible(s) ? <Settings /> : "Trip released · Quotes locked"}
       </Panel>
     );
@@ -998,7 +1073,9 @@ function Driver({ page }: { page: string }) {
     <>
       <Panel
         title={
-          "T1 · " + (s.market ? "Mandi " + s.market : "Awaiting assignment")
+          s.vehicle +
+          " · " +
+          (s.market ? "Mandi " + s.market : "Awaiting assignment")
         }
       >
         <p>
@@ -1483,7 +1560,7 @@ function App() {
     try {
       if (!navigator.onLine) throw new Error("Offline");
       await api(path, body, s.csrf);
-      if (path === "logout") {
+      if (path === "logout" || path === "demo-switch") {
         await (await drafts).clear("drafts");
         client.clear();
         location.replace("/");
@@ -1586,7 +1663,39 @@ function App() {
               <Languages />
               {lang === "en" ? "हिंदी" : "EN"}
             </button>
-            <b>{s.user}</b>
+            {s.demo ? (
+              <select
+                aria-label="Switch demo account"
+                className="quick-role"
+                value={s.user}
+                disabled={busy || offline}
+                onChange={(e) => {
+                  const username = e.target.value;
+                  if (
+                    confirm(
+                      "Switch to " +
+                        username +
+                        "? This signs out the current account and clears unsent drafts on this device.",
+                    )
+                  )
+                    send("demo-switch", { username });
+                }}
+              >
+                {[
+                  "Coordinator",
+                  "Asha",
+                  "Imran",
+                  "Meera",
+                  "Driver",
+                  "Market",
+                  "Storage",
+                ].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            ) : (
+              <b>{s.user}</b>
+            )}
             <button
               title="Sign out"
               aria-label="Sign out"
@@ -1637,7 +1746,7 @@ function App() {
         )}
         {s.position && (
           <div className="note">
-            T1 ·{" "}
+            {s.vehicle} ·{" "}
             {Date.now() / 1000 - s.position.measured > 120
               ? "Stale position"
               : "Location shared"}{" "}

@@ -27,7 +27,9 @@ export function Consent({
     return (
       <p>
         {t(
-          "This lot is outside the selected group.",
+          s.cold?.booking
+            ? "Cold storage S1 · " + s.cold.booking
+            : "This lot is outside the selected group.",
           "यह खेप चुने हुए समूह में नहीं है।",
         )}
       </p>
@@ -142,6 +144,50 @@ export function Consent({
             {t("with this trip", "इस यात्रा में")}
           </p>
         </>
+      )}
+      {s.cold && !s.transit && (active || s.stage === "Draft") && (
+        <div className="storage-choice">
+          <b>{t("Cold storage · S1", "शीत भंडारण · S1")}</b>
+          {!s.cold.available ? (
+            <p>
+              {t(
+                "No confirmed space for this lot.",
+                "इस खेप के लिए स्थान उपलब्ध नहीं है।",
+              )}
+            </p>
+          ) : (
+            <>
+              <p>
+                {kg(s.lot.g)} × {money(s.cold.rate)}/kg · {t("1 day", "1 दिन")}{" "}
+                · <b>{money(s.cold.cost)}</b>
+              </p>
+              <small>
+                {t(
+                  "10–11 Jan · Storage only. Transport costs and future sale price are unknown. Reserving removes this lot from the trip and resets group approvals.",
+                  "10–11 जनवरी · केवल भंडारण। परिवहन शुल्क और भविष्य का बिक्री मूल्य अज्ञात हैं। बुकिंग से यह खेप हटेगी और समूह की मंज़ूरी फिर लेनी होगी।",
+                )}
+              </small>
+              <button
+                disabled={busy || !navigator.onLine}
+                onClick={() => {
+                  if (
+                    confirm(
+                      t("Reserve one day at S1 for ", "एक दिन के लिए बुक करें ") +
+                        money(s.cold!.cost) +
+                        "?",
+                    )
+                  )
+                    send("store-lot", {
+                      cost: s.cold!.cost,
+                      weight_g: s.lot.g,
+                    });
+                }}
+              >
+                {t("Reserve cold storage", "शीत भंडारण बुक करें")}
+              </button>
+            </>
+          )}
+        </div>
       )}
       <h3>{t("Compare your options", "अपने विकल्प देखें")}</h3>
       {s.options.map((o) => (

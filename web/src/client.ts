@@ -71,6 +71,23 @@ export type Storage = {
   }[];
 };
 export type State = {
+  matches: {
+    ids: string[];
+    vehicle: string;
+    market: string;
+    fee: number;
+    gain: number;
+    capacity: number;
+    g: number;
+  }[];
+  cold?: {
+    available: boolean;
+    booking?: string;
+    cost: number;
+    rate: number;
+    start: number;
+    end: number;
+  };
   loss?: number;
   accepted_net?: number;
   risks: Record<string, number>;

@@ -50,7 +50,7 @@ export function TripMap({ s, p, lang }: { s: State; p: Plan; lang: string }) {
       L.circleMarker([s.position.lat, s.position.lng], {
         color: Date.now() / 1000 - s.position.measured > 120 ? "gray" : "blue",
       })
-        .bindTooltip("T1")
+        .bindTooltip(s.vehicle)
         .addTo(m);
     return () => {
       m.remove();

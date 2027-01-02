@@ -133,3 +133,32 @@ test("offline draft survives reload, reconnects and submits", async ({
   await a.getByText("Submit harvest").click();
   await expect(op.getByText("Village gate")).toBeVisible({ timeout: 12000 });
 });
+
+test("coordinator matches a truck and farmer chooses storage after a closure", async ({
+  browser,
+}) => {
+  const op = await login(browser, "Coordinator");
+  await reset(op);
+  await op.getByText("Auto-pool").click();
+  await op.getByText("Apply T2 to draft").click();
+  await expect(op.getByText("T2 · 700 kg capacity")).toBeVisible();
+  await op.getByText("Auto-pool").click();
+  await op.getByText("Apply T1 to draft").click();
+  await op.getByText("Send Mandi C for approval").click();
+  await expect(op.getByRole("status")).toContainText("plans");
+  await op.getByRole("link", { name: "Road status", exact: true }).click();
+  await op
+    .locator(".road")
+    .filter({ hasText: "X–C" })
+    .getByText("Close road")
+    .click();
+  await expect(op.getByRole("status")).toContainText("road");
+  await op.getByLabel("Switch demo account").selectOption("Asha");
+  await expect(op.getByText(/₹60 less/)).toBeVisible();
+  await op.getByText("Reserve cold storage").click();
+  await expect(op.getByText(/Cold storage S1 · Reserved/)).toBeVisible();
+  await op.getByLabel("Switch demo account").selectOption("Coordinator");
+  await expect(op.getByText("800 kg", { exact: true })).toBeVisible();
+  await op.getByRole("link", { name: "Cold storage" }).click();
+  await expect(op.getByText(/L1 · 200 kg · Reserved/)).toBeVisible();
+});

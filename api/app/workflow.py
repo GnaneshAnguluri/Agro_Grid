@@ -5,6 +5,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from .models import demo, now
+from .matching import recommendations, select_truck, storage_offer
 from .planner import compare, groups, morning, split
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -61,6 +62,7 @@ def project(s, u):
         stage=s["stage"],
         version=s["version"],
         ref=s["ref"],
+        vehicle=s["vehicle"],
         day=s["day"],
         change=s.get("change", ""),
         user=name,
@@ -79,6 +81,7 @@ def project(s, u):
             **describe(s, best),
             "plans": plans,
             "best": best,
+            "matches": recommendations(s) if demo and s["stage"] == "Draft" else [],
             "risks": {
                 k: protection(s, k, v)["loss"] for k, v in best["shares"].items()
             },
@@ -130,6 +133,7 @@ def project(s, u):
     return {
         **out,
         "lot": lot,
+        "cold": storage_offer(s, lot) if demo and not s.get("transit") else None,
         "picked": s["picked"].get(key),
         "options": [
             {
@@ -226,7 +230,70 @@ def apply(s, u, kind, a):
         return morning()
     if kind in ("lots", "offers", "plans", "settings", "quotes", "replan"):
         check(editable, "Trip already released", 409)
-    if kind == "lots":
+    if kind == "match":
+        allow("ops")
+        check(demo and stage == "Draft", "Only demo drafts support fleet matching", 409)
+        match = next(
+            (
+                m
+                for m in recommendations(s)
+                if list(m["ids"]) == a.get("ids") and m["vehicle"] == a.get("vehicle")
+            ),
+            None,
+        )
+        check(
+            match
+            and match["market"] == a.get("market")
+            and match["gain"] == a.get("gain"),
+            "Pool has changed. Refresh the comparison.",
+            409,
+        )
+        select_truck(s, match["vehicle"])
+        for l in s["lots"]:
+            l["selected"] = l["id"] in match["ids"]
+        change = f"Pool applied to {s['vehicle']}. Review the quote before sending."
+    elif kind == "store-lot":
+        allow("farmer")
+        check(
+            demo
+            and not s.get("transit")
+            and stage in ("Draft", "Awaiting approval")
+            and lot["selected"]
+            and key not in s["decisions"],
+            "This lot cannot move to storage now",
+            409,
+        )
+        quote = storage_offer(s, lot)
+        check(
+            quote["available"]
+            and a.get("cost") == quote["cost"]
+            and a.get("weight_g") == lot["g"],
+            "Storage unavailable or terms changed",
+            409,
+        )
+        s["storage"]["bookings"].append(
+            dict(
+                id=str(uuid4()),
+                lot=key,
+                g=lot["g"],
+                rate=quote["rate"],
+                start=quote["start"],
+                end=quote["end"],
+                status="Reserved",
+                at=stamp_now,
+            )
+        )
+        lot["selected"] = False
+        s.update(
+            stage="Draft",
+            version=s["version"] + 1,
+            change=f"{key} reserved cold storage. Recheck freight and the remaining group.",
+            confirmed=False,
+            decisions={},
+            receipts={},
+        )
+        s.pop("request_market", None)
+    elif kind == "lots":
         allow("farmer")
         check(
             a.get("node") in ["P1", "P2", "P3"] and a.get("crop", "Tomato") == "Tomato"
@@ -400,6 +467,7 @@ def apply(s, u, kind, a):
             requested_market=a.get("market") if decision == "Request" else None,
             at=stamp_now,
             market=p["id"],
+            vehicle=s["vehicle"],
             rate=p["rate"],
             arrival=stamp(s, p["eta"]),
             cutoff=stamp(s, p["cut"]),

@@ -29,9 +29,19 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from .fleet import Experiment, solve
 from .forecast import status
-from .models import Account, Event, Login, Position, Scenario, Session, Trip, demo, engine
+from .models import (
+    Account,
+    Event,
+    Login,
+    Position,
+    Scenario,
+    Session,
+    Trip,
+    demo,
+    engine,
+)
 from .planner import compare
-from .seed import seed
+from .seed import seed, roles
 from .workflow import apply, check, project
 
 app = FastAPI(title="AgroGrid")
@@ -130,6 +140,10 @@ def login(a: Credentials, response: Response, req: Request, db=Depends(db_sessio
         PasswordHasher().verify(u.password, a.password)
     except VerificationError:
         raise HTTPException(401, "Invalid credentials")
+    return start_session(db, u, response)
+
+
+def start_session(db, u, response):
     session = Login(
         token=secrets.token_urlsafe(),
         username=u.username,
@@ -148,6 +162,24 @@ def login(a: Credentials, response: Response, req: Request, db=Depends(db_sessio
     )
     db.commit()
     return {"role": u.role}
+
+
+class DemoSwitch(BaseModel):
+    username: str
+
+
+@app.post(root + "/demo-switch")
+def switch(a: DemoSwitch, response: Response, ctx=Depends(auth)):
+    user, db, current = ctx
+    check(demo and user.org == "demo" and a.username in roles, "Demo only", 403)
+    target = db.get(Account, a.username)
+    check(
+        target and target.org == user.org and target.role == roles[a.username],
+        "Unknown account",
+        403,
+    )
+    db.delete(current)
+    return start_session(db, target, response)
 
 
 @app.post(root + "/logout")
@@ -212,6 +244,8 @@ def mutate(ctx, kind, cmd, extra=None):
             "revision": existing.revision,
             "replayed": True,
         }
+    if kind in ("store-lot", "match"):
+        check(cmd.revision is not None, "Refresh the comparison", 409)
     if cmd.revision is not None:
         check(cmd.revision == t.revision, "STALE_PLAN", 409)
     if kind in (
@@ -226,6 +260,8 @@ def mutate(ctx, kind, cmd, extra=None):
         "reroute",
         "renew",
         "review-market",
+        "match",
+        "store-lot",
         "road",
     ):
         check(cmd.version == t.state["version"], "STALE_PLAN", 409)

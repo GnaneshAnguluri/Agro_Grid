@@ -205,3 +205,58 @@ def test_farmer_chooses_alternative(user):
         assert r["receipt"]["loss_acknowledged"]
     send(driver, "confirm", version=3)
     assert send(ops, "trips/TR1/dispatch", version=3)["locked"]["id"] == "A"
+
+
+def test_storage_instead_of_reroute(user):
+    ops = user("Coordinator")
+    farmer = user("Asha")
+    send(
+        ops,
+        "plans",
+        201,
+        lot_ids=["L1", "L2", "L3"],
+        depart_at="2027-01-10T07:00:00+05:30",
+        vehicle_id="T1",
+    )
+    send(ops, "road", version=1, edge="XC")
+    send(
+        user("Imran"),
+        "plans/TR1/decisions",
+        version=2,
+        decision="Accept",
+        market="B",
+        acknowledge_loss=True,
+        net_paise=606000,
+    )
+    state = farmer.get("state").json()
+    assert state["cold"]["cost"] == 16000
+    body = dict(revision=state["revision"], version=2, weight_g=200000, cost=16000)
+    send(ops, "store-lot", 403, **body)
+    send(farmer, "store-lot", 409, **dict(body, cost=1))
+    result = send(farmer, "store-lot", **body)
+    assert result["cold"]["booking"] == "Reserved"
+    assert not result["lot"]["selected"]
+    send(farmer, "store-lot", 409, **body)
+    state = ops.get("state").json()
+    assert not state["decisions"] and not state["hold"] and state["stage"] == "Draft"
+    assert all("L1" not in m["ids"] for m in state["matches"])
+    send(ops, "trips/TR1/dispatch", 409, version=2)
+
+
+def test_match_and_switch(user):
+    ops = user("Coordinator")
+    state = ops.get("state").json()
+    assert state["matches"][0]["gain"] == 290000
+    small = next(m for m in state["matches"] if m["vehicle"] == "T2")
+    assert small["g"] <= 700000
+    body = dict(version=0, revision=state["revision"], **small)
+    send(ops, "match", 409, **dict(body, gain=0))
+    result = send(ops, "match", **body)
+    assert result["vehicle"] == "T2" and result["capacity"] == 700
+    assert result["best"]["fee"] == small["fee"]
+    assert any(m["vehicle"] == "T1" for m in result["matches"])
+    send(ops, "demo-switch", 403, username="Unknown")
+    send(ops, "demo-switch", username="Asha")
+    snapshot = ops.get("state").json()
+    assert snapshot["user"] == "Asha" and "lots" not in snapshot
+    send(ops, "reset", 403)
