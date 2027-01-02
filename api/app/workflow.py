@@ -37,6 +37,23 @@ def describe(s, p):
     )
 
 
+def active_plan(s, plans):
+    if s.get("locked"):
+        return s["locked"]
+    if s["stage"] in ("Awaiting approval", "Ready", "Review requested"):
+        return next(p for p in plans if p["id"] == s["proposed"]["id"])
+    return plans[0]
+
+
+def protection(s, key, share):
+    previous = s.get("previous", {}).get(key, {}).get("net")
+    accepted = s.get("accepted_net", {}).get(key)
+    baseline = max(x for x in (accepted, previous, share["solo"]) if x is not None)
+    return dict(
+        previous=previous, accepted_net=accepted, loss=max(0, baseline - share["net"])
+    )
+
+
 def project(s, u):
     role = u.role
     name = u.username
@@ -54,7 +71,7 @@ def project(s, u):
     if role == "storage":
         return {**out, "storage": s["storage"]}
     plans = compare(s)
-    best = s.get("locked", plans[0])
+    best = active_plan(s, plans)
     if role == "ops":
         return {
             **s,
@@ -62,6 +79,9 @@ def project(s, u):
             **describe(s, best),
             "plans": plans,
             "best": best,
+            "risks": {
+                k: protection(s, k, v)["loss"] for k, v in best["shares"].items()
+            },
             "groups": [] if s.get("transit") else groups(s),
             "forecast": "Unavailable · no validated data",
         }
@@ -116,10 +136,14 @@ def project(s, u):
                 **{k: p[k] for k in ("id", "eta", "cut", "reason", "rate")},
                 **p["shares"][key],
             }
-            for p in ([best] if s.get("locked") else plans)
+            for p in (
+                [best]
+                if s.get("locked")
+                else [best] + [o for o in plans if o["id"] != best["id"]]
+            )
             if key in p["shares"]
         ],
-        "previous": s.get("previous", {}).get(key, {}).get("net"),
+        **(protection(s, key, best["shares"][key]) if key in best["shares"] else {}),
         "receipt": s["receipts"].get(key),
         "decision": s["decisions"].get(key),
     }
@@ -151,17 +175,34 @@ def apply(s, u, kind, a):
         return a["grade"]
 
     stage = s["stage"]
-    editable = not s.get("transit") and stage in ("Draft", "Awaiting approval", "Ready")
+    editable = not s.get("transit") and stage in (
+        "Draft",
+        "Awaiting approval",
+        "Ready",
+        "Review requested",
+    )
     stamp_now = now().isoformat()
     change = ""
     lot = next((l for l in s["lots"] if l["name"] == name), None)
     key = lot["id"] if lot else None
-    p = s.get("locked") or compare(s)[0]
+    p = active_plan(s, compare(s))
 
-    def proposal(reason):
-        plan = compare(s)[0]
+    def proposal(reason, market=None, preserve_previous=False):
+        candidates = compare(s)
+        plan = candidates[0]
+        if market is not None:
+            plan = next(
+                (x for x in candidates if x["id"] == market and not x["reason"]), None
+            )
+            check(plan, "Requested market is no longer available", 409)
+        s.pop("request_market", None)
         if s.get("proposed") and not s["proposed"]["reason"]:
-            s["previous"] = s["proposed"]["shares"]
+            if not (
+                preserve_previous
+                or s["stage"] == "Review requested"
+                and market == s["proposed"]["id"]
+            ):
+                s["previous"] = s["proposed"]["shares"]
         s.update(
             version=s["version"] + 1,
             stage="Draft" if plan["reason"] else "Awaiting approval",
@@ -273,12 +314,14 @@ def apply(s, u, kind, a):
         s.update(
             fixed=fixed,
             depart=number("restart", earliest, 1439),
-            issue="",
             transit=True,
         )
         check(not compare(s)[0]["reason"], "No feasible route from confirmed stop", 409)
-        proposal("Revised route from last confirmed stop · approvals required")
+        proposal(
+            f"Revised route from last confirmed stop · {s.get('issue') or 'approvals required'}"
+        )
         s.pop("locked", None)
+        s["issue"] = ""
     elif kind == "renew":
         allow("ops")
         check(
@@ -286,7 +329,20 @@ def apply(s, u, kind, a):
             and (s.get("hold") or 0) <= now().timestamp(),
             "Proposal has not expired",
         )
-        proposal("Hold renewed. Please review again.")
+        proposal("Hold renewed. Please review again.", p["id"], preserve_previous=True)
+    elif kind == "review-market":
+        allow("ops")
+        check(
+            stage == "Review requested" and not s["reports"],
+            "Resolve reports before sending terms",
+            409,
+        )
+        market = a.get("market")
+        check(market in (s["request_market"]["market"], p["id"]))
+        proposal(
+            f"Mandi {market} proposed after farmer review. Everyone must approve again.",
+            market,
+        )
     elif kind == "decisions":
         allow("farmer")
         check(
@@ -297,13 +353,51 @@ def apply(s, u, kind, a):
             409,
         )
         decision = a.get("decision")
-        check(decision in ("Accept", "Decline"))
+        check(decision in ("Accept", "Decline", "Request"))
+        risk = protection(s, key, p["shares"][key])
+        if decision == "Accept":
+            check(
+                a.get("market", p["id"]) == p["id"]
+                and a.get("net_paise", p["shares"][key]["net"])
+                == p["shares"][key]["net"],
+                "STALE_PLAN",
+                409,
+            )
+            if risk["loss"]:
+                check(
+                    a.get("acknowledge_loss") is True
+                    and type(a.get("net_paise")) is int
+                    and a.get("net_paise") == p["shares"][key]["net"]
+                    and a.get("market") == p["id"],
+                    "Confirm the lower proceeds for this market",
+                    409,
+                )
+            s.setdefault("accepted_net", {})[key] = p["shares"][key]["net"]
+        elif decision == "Request":
+            market = a.get("market")
+            check(
+                any(
+                    o["id"] == market and market != p["id"] and not o["reason"]
+                    for o in compare(s)
+                ),
+                "Choose a different eligible market",
+            )
+            s.update(
+                stage="Review requested",
+                request_market=dict(lot=key, market=market),
+                confirmed=False,
+                change=f"A farmer requested Mandi {market}. Dispatch is on hold.",
+            )
+
         s["decisions"][key] = decision
         s["receipts"][key] = dict(
             ref=str(uuid4()),
             lot=key,
             version=s["version"],
             decision=decision,
+            loss_acknowledged=decision == "Accept" and bool(risk["loss"]),
+            loss_paise=risk["loss"],
+            requested_market=a.get("market") if decision == "Request" else None,
             at=stamp_now,
             market=p["id"],
             rate=p["rate"],
@@ -328,6 +422,11 @@ def apply(s, u, kind, a):
             and s["confirmed"]
             and not p["reason"]
             and p == s["proposed"]
+            and all(
+                not protection(s, k, v)["loss"]
+                or s["receipts"].get(k, {}).get("loss_acknowledged")
+                for k, v in p["shares"].items()
+            )
             and all(s["decisions"].get(k) == "Accept" for k in p["shares"]),
             "Review approvals or road reports",
             409,
@@ -349,7 +448,7 @@ def apply(s, u, kind, a):
             stage == "Paused"
             and "locked" in s
             and not s["reports"]
-            and compare(s)[0] == p,
+            and any(plan == p and not plan["reason"] for plan in compare(s)),
             "Restore approved conditions before resuming",
         )
         s.update(stage="Dispatched", issue="")
@@ -505,6 +604,8 @@ def apply(s, u, kind, a):
         s["change"] = change
         if stage != "Draft":
             proposal(change)
+        else:
+            s.update(decisions={}, receipts={}, confirmed=False)
     if (
         s["stage"] == "Awaiting approval"
         and s.get("confirmed")
@@ -514,7 +615,18 @@ def apply(s, u, kind, a):
     s["events"].insert(
         0,
         dict(
-            actor=name, action=kind, at=stamp_now, version=s["version"], detail=change
+            actor=name,
+            action=kind,
+            at=stamp_now,
+            version=s["version"],
+            detail=change
+            or (
+                s["change"]
+                if kind == "review-market"
+                or kind == "decisions"
+                and a.get("decision") == "Request"
+                else ""
+            ),
         ),
     )
     return s

@@ -225,6 +225,7 @@ def mutate(ctx, kind, cmd, extra=None):
         "resume",
         "reroute",
         "renew",
+        "review-market",
         "road",
     ):
         check(cmd.version == t.state["version"], "STALE_PLAN", 409)

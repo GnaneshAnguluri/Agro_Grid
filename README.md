@@ -44,6 +44,16 @@ The sign-in form selects a fictional account and fills its demo password, Mornin
 
 A demo proposal has a 15-minute wall-clock hold. A coordinator must renew expired terms and collect fresh approvals. Trip departures, deadlines and readiness use the fictional day of 10 January 2027 IST. Road travel times are illustrative even in street-map mode. Receipts are estimates and settlement records, never proof of payment.
 
+## Rerouting and farmer choice
+
+Open **Review terms** as a participating farmer. Each destination shows personal proceeds, the freight share and arrival time, or a reason it cannot be used. A lower estimate than the previous proposal, last accepted amount or solo baseline requires explicit acknowledgement of the new amount and destination. The server records this decision on the versioned receipt. This protects informed choice, not the eventual sale price.
+
+- **Accept** agrees to this version only. For example, Asha must review ₹4,040 after a ₹60 reduction if road X–C closes.
+- **Request** asks the coordinator to review another eligible mandi. This pauses dispatch. The coordinator sends a new version for the requested destination or the current destination. Every participating farmer and the driver must confirm it. A request never counts as approval.
+- **Decline** leaves the harvest intact. Before departure the coordinator must review the draft. In transit the shipment stays paused with its collected lots.
+
+For example, if B is proposed but A is requested, the coordinator can send A for review even though B leads the ranking. Each farmer sees their own new estimate. No farmer can redirect the entire truck by themselves.
+
 ## Validation and design
 
 - [Milestones and gaps](TASKS.md) · [API and release guide](docs/release.md) · [Receipt schema](web/public/receipt.schema.json)

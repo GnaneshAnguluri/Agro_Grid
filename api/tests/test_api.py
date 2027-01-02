@@ -78,7 +78,17 @@ def test_trip(user):
     assert send(ops, "plans/TR1/replan", version=1, edge="XC")["net_paise"] == 2020000
     assert send(asha, path, 409, version=1, decision="Accept")["code"] == "STALE_PLAN"
     for c in (asha, imran, meera):
-        send(c, path, version=2, decision="Accept")
+        option = c.get("state").json()["options"][0]
+        send(c, path, 409, version=2, decision="Accept")
+        send(
+            c,
+            path,
+            version=2,
+            decision="Accept",
+            acknowledge_loss=True,
+            market=option["id"],
+            net_paise=option["net"],
+        )
     send(driver, "confirm", version=2)
     send(ops, "trips/TR1/dispatch", version=2)
     send(ops, "trips/TR1/dispatch", 409, version=2)
@@ -141,3 +151,57 @@ def test_scenario_storage(user):
     send(store, "storage/release", id=id, g=198000, bill=100, destination="A")
     send(store, "storage/settings", incident=True, rate=80, capacity=10000)
     send(c, "storage/bookings", 422, **a)
+
+
+def test_farmer_chooses_alternative(user):
+    ops = user("Coordinator")
+    farmer = user("Asha")
+    driver = user("Driver")
+    decide = "plans/TR1/decisions"
+    send(
+        ops,
+        "plans",
+        201,
+        lot_ids=["L1", "L2", "L3"],
+        depart_at="2027-01-10T07:00:00+05:30",
+        vehicle_id="T1",
+    )
+    send(farmer, decide, decision="Accept", version=1)
+    send(ops, "road", edge="XC", version=1)
+    assert farmer.get("state").json()["loss"] == 6000
+    send(farmer, decide, 422, decision="Request", market="C", version=2)
+    send(farmer, decide, decision="Request", market="A", version=2)
+    send(ops, "trips/TR1/dispatch", 409, version=2)
+    send(driver, "review-market", 403, market="A", version=2)
+    send(ops, "review-market", 422, market="C", version=2)
+    result = send(ops, "review-market", market="A", version=2)
+    assert (
+        result["market_id"] == "A"
+        and result["version"] == 3
+        and not result["decisions"]
+    )
+    assert farmer.get("state").json()["options"][0]["net"] == 376000
+    send(
+        farmer,
+        decide,
+        409,
+        decision="Accept",
+        market="B",
+        net_paise=404000,
+        acknowledge_loss=True,
+        version=3,
+    )
+    for c in [farmer, user("Imran"), user("Meera")]:
+        net = c.get("state").json()["options"][0]["net"]
+        r = send(
+            c,
+            decide,
+            decision="Accept",
+            market="A",
+            net_paise=net,
+            acknowledge_loss=True,
+            version=3,
+        )
+        assert r["receipt"]["loss_acknowledged"]
+    send(driver, "confirm", version=3)
+    assert send(ops, "trips/TR1/dispatch", version=3)["locked"]["id"] == "A"

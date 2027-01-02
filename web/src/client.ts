@@ -36,6 +36,11 @@ export type Plan = Offer & {
   shares: Record<string, Share>;
 };
 export type Receipt = Share & {
+  loss_acknowledged?: boolean;
+  loss_paise?: number;
+  requested_market?: string;
+  market: string;
+  version: number;
   ref: string;
   decision: string;
   actual?: number;
@@ -66,6 +71,11 @@ export type Storage = {
   }[];
 };
 export type State = {
+  loss?: number;
+  accepted_net?: number;
+  risks: Record<string, number>;
+  request_market?: { market: string; lot: string };
+  locked?: Plan;
   transit?: boolean;
   hold?: number;
   received?: number;
@@ -153,7 +163,8 @@ export async function api<T = State>(
   return data;
 }
 export const money = (p: number) =>
-  "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  (p < 0 ? "−₹" : "₹") +
+  (Math.abs(p) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 export const kg = (g: number) => (g / 1000).toLocaleString("en-IN") + " kg";
 export const clock = (n: number) =>
   n == null

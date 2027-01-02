@@ -1,3 +1,5 @@
+import { Consent } from "./Consent";
+import { HarvestScene } from "./HarvestScene";
 import { Fleet } from "./Fleet";
 import { createRoot } from "react-dom/client";
 import {
@@ -53,6 +55,7 @@ import { TripMap } from "./TripMap";
 import { tr, trStage, placeName } from "../../public/i18n.js";
 import "../../public/style.css";
 import "./theme.css";
+import "./workspace.css";
 
 type Values = Record<string, any>;
 const client = new QueryClient({
@@ -108,34 +111,7 @@ function LoginPage({ demo, enter }: { demo: boolean; enter: () => void }) {
             Plan pickups, compare mandis and see what each farmer takes home.
           </p>
         </div>
-        <div className="field">
-          <svg viewBox="0 0 550 250">
-            <path
-              d="M-30 220 Q100 20 240 134 T600 25"
-              stroke="#f6df9c"
-              fill="none"
-              strokeWidth="9"
-            />
-            {[
-              [42, 142],
-              [158, 99],
-              [296, 166],
-              [470, 150],
-            ].map(([x, y], i) => (
-              <g key={i} transform={"translate(" + x + "," + y + ")"}>
-                <circle r="21" fill="#fff" />
-                <text
-                  y="6"
-                  textAnchor="middle"
-                  fill="#076343"
-                  fontWeight="bold"
-                >
-                  {i === 3 ? "C" : i + 1}
-                </text>
-              </g>
-            ))}
-          </svg>
-        </div>
+        <HarvestScene />
       </div>
       <div className="signin">
         <h1>Sign in</h1>
@@ -256,7 +232,7 @@ function Input({
           type={type}
           data-scale={scale}
           min={type === "number" ? min : undefined}
-          step={1 / scale}
+          step={type === "time" ? 60 : 1 / scale}
           defaultValue={
             type === "time" ? clock(v) : type === "number" ? v / scale : v
           }
@@ -292,7 +268,7 @@ function Form({
   button?: string;
   custom?: (data: Values) => void;
 }) {
-  const { send, busy, t } = useApp();
+  const { send, busy, t = (label: string) => label } = useApp();
   return (
     <form
       onSubmit={(e) => {
@@ -328,6 +304,7 @@ function Panel({
     </section>
   );
 }
+
 const eligible = (s: State) =>
   !s.transit && ["Draft", "Awaiting approval", "Ready"].includes(s.stage);
 function Settings({ group }: { group?: string[] }) {
@@ -393,7 +370,33 @@ function Dashboard() {
   );
   return (
     <>
-      <div className="stats">
+      <div className="summary">
+        <div className="summary-copy">
+          <div className="eyebrow">
+            <Route size={15} />
+            {s.stage === "Draft"
+              ? "Recommended destination"
+              : "Trip destination"}
+          </div>
+          <h2>
+            {ok
+              ? "Mandi " + p.id + " · " + placeName(p.id, lang)
+              : "No feasible route"}
+          </h2>
+          <div>
+            {ok ? (
+              <>
+                {kg(p.g)} tomatoes <span>•</span> Arrival {clock(p.eta)} IST{" "}
+                <span>•</span> {p.margin} min before cutoff
+              </>
+            ) : (
+              p.reason
+            )}
+          </div>
+        </div>
+        <HarvestScene />
+      </div>
+      <div className={ok && p.net < solo ? "stats negative" : "stats"}>
         {stat(
           <Package />,
           "Total harvest",
@@ -414,14 +417,56 @@ function Dashboard() {
         )}
         {stat(
           <TrendingUp />,
-          "Gain vs solo",
+          ok && p.net < solo ? "Loss vs solo" : "Gain vs solo",
           ok ? money(p.net - solo) : "—",
           money(solo) + " solo baseline",
         )}
       </div>
+      {ok && s.stage === "Awaiting approval" && (
+        <div className="progress-strip">
+          <div>
+            <strong>
+              {Object.values(s.decisions).filter((d) => d === "Accept").length}{" "}
+              / {Object.keys(p.shares).length} farmers approved
+            </strong>{" "}
+            · Driver {s.confirmed ? "confirmed" : "pending"}
+          </div>
+          {s.lots
+            .filter((l) => s.risks[l.id] > 0 && !s.decisions[l.id])
+            .map((l) => (
+              <span key={l.id}>
+                {l.name} · −{money(s.risks[l.id])} needs consent
+              </span>
+            ))}
+        </div>
+      )}
+      {s.stage === "Review requested" && s.request_market && (
+        <section className="request">
+          <h2>
+            Farmer review · {s.request_market.lot} requested Mandi{" "}
+            {s.request_market.market}
+          </h2>
+          <p>
+            Dispatch is paused. Compare both destinations and send a fresh
+            proposal. All farmers and the driver must confirm again.
+          </p>
+          {[s.request_market.market, p.id].map((id) => {
+            const o = s.plans.find((x) => x.id === id)!;
+            return (
+              <button
+                key={id}
+                disabled={busy || !!s.reports.length || !!o.reason}
+                onClick={() => send("review-market", { market: id })}
+              >
+                Propose Mandi {id} · {money(o.net)} group net
+              </button>
+            );
+          })}
+        </section>
+      )}
       {s.issue && (
         <div className="note">
-          {s.issue} · Restore approved conditions before resuming.
+          {s.issue} · Restore the approved route or propose a new one.
         </div>
       )}
       {s.reports.length > 0 && (
@@ -460,7 +505,12 @@ function Dashboard() {
               >
                 <span>
                   <b>Mandi {o.id}</b>
-                  {ok && o.id === p.id && <em>{t("Best net")}</em>}
+                  {!o.reason && o.id === s.plans[0].id && (
+                    <em>{t("Best net")}</em>
+                  )}
+                  {ok && o.id === p.id && o.id !== s.plans[0].id && (
+                    <em>Proposed</em>
+                  )}
                   <strong>{o.reason ? "Excluded" : money(o.net)}</strong>
                 </span>
                 <span>
@@ -500,16 +550,18 @@ function Dashboard() {
             ) : s.stage === "Ready" ? (
               <button
                 className="primary"
-                disabled={!!s.reports.length}
+                disabled={!!s.reports.length || busy || !navigator.onLine}
                 onClick={() => send("trips/TR1/dispatch")}
               >
                 Dispatch truck
               </button>
             ) : s.stage === "Paused" ? (
               <>
-                <button onClick={() => send("resume")}>
-                  Resume approved trip
-                </button>
+                {s.locked && (
+                  <button onClick={() => send("resume")}>
+                    Resume approved trip
+                  </button>
+                )}
                 <Form action="reroute" button="Propose a revised route">
                   <Input
                     k="restart"
@@ -600,7 +652,22 @@ function Dashboard() {
                         ? money(a.net) + (a.net < a.solo ? " ⚠ Below solo" : "")
                         : "—"}
                     </td>
-                    <td>{a ? s.decisions[l.id] || "Pending" : "Excluded"}</td>
+                    <td>
+                      <span className={"badge " + (s.decisions[l.id] || "")}>
+                        {a
+                          ? s.decisions[l.id] ||
+                            (s.stage === "Draft" ? "Draft" : "Pending")
+                          : "Excluded"}
+                      </span>
+                      {ok && s.risks[l.id] > 0 && (
+                        <small className="loss-line">
+                          −{money(s.risks[l.id])} ·{" "}
+                          {s.decisions[l.id] === "Accept"
+                            ? "Acknowledged"
+                            : "Review loss"}
+                        </small>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -679,7 +746,7 @@ function Harvest({
   actor: string;
   offline?: boolean;
 }) {
-  const { send, say } = useApp();
+  const { send } = useApp();
   const [draft, set] = useState<Values>();
   useEffect(() => {
     drafts.then((db) => db.get("drafts", actor)).then(set);
@@ -738,11 +805,9 @@ function Harvest({
   );
 }
 function Farmer({ page }: { page: string }) {
-  const { s, send, say, lang } = useApp(),
+  const { s, send, say, lang, busy } = useApp(),
     l = s.lot,
-    p = s.options[0],
     r = s.receipt;
-  const diff = p && s.previous != null ? p.net - s.previous : 0;
   if (page === "receipts")
     return (
       <Panel title="Personal receipt">
@@ -751,11 +816,21 @@ function Farmer({ page }: { page: string }) {
         ) : (
           <>
             <h3>
-              {r.decision} · {r.ref}
+              {r.decision === "Request"
+                ? "Requested Mandi " + r.requested_market
+                : r.decision + " · Mandi " + r.market}{" "}
+              · v{r.version}
             </h3>
             <p>
               Estimate {money(r.net)} · {kg(r.g)}
             </p>
+            <p className="reference">{r.ref}</p>
+            {r.loss_acknowledged && (
+              <p className="risk">
+                You acknowledged a reduction of {money(r.loss_paise!)} before
+                accepting this trip.
+              </p>
+            )}
             {r.actual != null ? (
               <>
                 <h2>
@@ -820,72 +895,7 @@ function Farmer({ page }: { page: string }) {
           {l.id} · {l.landmark} · {clock(l.ready)} · Grade {l.grade}{" "}
           {s.picked ? "· Picked up" : ""}
         </small>
-        {!p || p.reason ? (
-          <p>{p?.reason || "Outside selected group"}</p>
-        ) : (
-          <>
-            <h3>
-              Mandi {p.id} ·{" "}
-              {lang === "hi" ? "अनुमानित राशि" : "Estimated proceeds"}
-            </h3>
-            <h1>{money(p.net)}</h1>
-            {diff !== 0 && (
-              <p className="note">
-                {money(Math.abs(diff))} {diff < 0 ? "less" : "more"} than
-                previous proposal
-              </p>
-            )}
-            <p>
-              {kg(l.g)} × {money(p.rate)} = {money(p.net + p.fee)} gross
-            </p>
-            <p>
-              Freight share {money(p.fee)} · Solo {money(p.solo)}{" "}
-              {p.net < p.solo ? "⚠ Below solo" : ""}
-            </p>
-            <p>
-              Arrival {clock(p.eta)} · Buyer closes {clock(p.cut)}
-            </p>
-            {s.stage === "Awaiting approval" &&
-            (s.hold || 0) * 1000 > Date.now() &&
-            !s.decision ? (
-              ["Accept", "Decline"].map((d) => (
-                <button
-                  key={d}
-                  className={d === "Accept" ? "primary" : ""}
-                  onClick={() => {
-                    if (
-                      confirm(
-                        d +
-                          " " +
-                          kg(l.g) +
-                          " to " +
-                          p.id +
-                          " for " +
-                          money(p.net) +
-                          " after " +
-                          money(p.fee) +
-                          " freight?",
-                      )
-                    )
-                      send("plans/TR1/decisions", { decision: d });
-                  }}
-                >
-                  {d === "Accept"
-                    ? (s.version > 1 ? "Accept revised trip" : "Accept") +
-                      " / स्वीकार करें"
-                    : "Decline / मना करें"}
-                </button>
-              ))
-            ) : (
-              <em>{s.decision || s.stage}</em>
-            )}
-          </>
-        )}
-        {s.options.map((o) => (
-          <p key={o.id}>
-            Mandi {o.id} · {o.reason || money(o.net)}
-          </p>
-        ))}
+        <Consent s={s} send={send} lang={lang} busy={busy} key={s.version} />
       </Panel>
       {page === "lots" && eligible(s) && (
         <Panel title="Edit harvest">
@@ -920,14 +930,19 @@ function Roads() {
             <em>{pending ? "Pending review" : closed ? "Closed" : "Open"}</em>
             {driver ? (
               <button
-                disabled={pending || closed}
+                disabled={
+                  pending || closed || ["Delivered", "Closed"].includes(s.stage)
+                }
                 onClick={() => send("roads/" + edge + "/reports")}
               >
                 Report
               </button>
             ) : (
               <>
-                <button onClick={() => send("road", { edge })}>
+                <button
+                  disabled={["Delivered", "Closed"].includes(s.stage)}
+                  onClick={() => send("road", { edge })}
+                >
                   {closed
                     ? "Reopen"
                     : pending
@@ -1429,19 +1444,32 @@ function App() {
   }, []);
   useEffect(() => {
     if (!s) return;
-    const ws = new WebSocket(
-      (location.protocol === "https:" ? "wss://" : "ws://") +
-        location.host +
-        "/api/v1/events",
-    );
-    ws.onmessage = (e) => {
-      if (
-        JSON.parse(e.data).revision !==
-        client.getQueryData<State>(["state"])?.revision
-      )
-        q.refetch();
+    let stopped = false,
+      retry: number,
+      ws: WebSocket;
+    function connect() {
+      ws = new WebSocket(
+        (location.protocol === "https:" ? "wss://" : "ws://") +
+          location.host +
+          "/api/v1/events",
+      );
+      ws.onmessage = (e) => {
+        if (
+          JSON.parse(e.data).revision !==
+          client.getQueryData<State>(["state"])?.revision
+        )
+          q.refetch();
+      };
+      ws.onclose = () => {
+        if (!stopped) retry = window.setTimeout(connect, 10000);
+      };
+    }
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
+      ws.close();
     };
-    return () => ws.close();
   }, [s?.user]);
   async function send(path: string, data: Values = {}) {
     if (!s || busy) return false;
@@ -1520,10 +1548,30 @@ function App() {
           <nav>
             {Object.entries(pages).map(([k, v]) => (
               <Link
+                aria-current={k === page ? "page" : undefined}
                 className={k === page ? "active" : ""}
                 key={k}
                 to={"/" + role + "/" + k}
               >
+                {k === "receipts" ? (
+                  <ShieldCheck />
+                ) : k === "plans" ? (
+                  <Route />
+                ) : k === "map" ? (
+                  <Route />
+                ) : k === "lab" ? (
+                  <FlaskConical />
+                ) : k === "storage" || k === "chambers" ? (
+                  <Warehouse />
+                ) : k === "vehicles" || k === "trips" ? (
+                  <Truck />
+                ) : k === "lots" ? (
+                  <Package />
+                ) : k === "offers" ? (
+                  <Store />
+                ) : (
+                  <Activity />
+                )}
                 {t(v)}
               </Link>
             ))}
@@ -1572,17 +1620,21 @@ function App() {
           </small>
         </div>
         {s.hold && (
-          <p>
+          <p className="hold">
             {s.hold * 1000 > Date.now()
-              ? "Truck and buyer hold until " +
+              ? "Approval deadline · " +
                 new Date(s.hold * 1000).toLocaleTimeString("en-IN", {
                   timeZone: "Asia/Kolkata",
                 }) +
-                " IST · 15 min demo hold"
+                " IST"
               : "Proposal expired · Coordinator must renew"}
           </p>
         )}
-        {s.change && <div className="note">{t(s.change)}</div>}
+        {s.change && (
+          <div className="note">
+            {t(s.change).replace(/Road X([ABC]) /, "Road X–$1 ")}
+          </div>
+        )}
         {s.position && (
           <div className="note">
             T1 ·{" "}
